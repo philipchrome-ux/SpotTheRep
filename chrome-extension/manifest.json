@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "SpotTheRep — AI Authenticity Scanner",
+  "short_name": "SpotTheRep",
+  "version": "1.0.0",
+  "description": "Scan any eBay listing with Gemini AI and get an instant authenticity report card: verdict, red flags and estimated UK retail price.",
+  "icons": {
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Scan this listing with SpotTheRep",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "*://*.ebay.co.uk/*",
+    "*://*.ebay.com/*",
+    "https://nnsmhenyupwvntmppgbz.supabase.co/*",
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.ebay.co.uk/itm/*", "*://*.ebay.com/itm/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

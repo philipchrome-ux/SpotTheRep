@@ -1,0 +1,19 @@
+project_id = "nnsmhenyupwvntmppgbz"
+
+[functions.fetch-ebay-listing]
+verify_jwt = false
+
+[functions.search-ebay]
+verify_jwt = false
+
+[functions.search-listings]
+verify_jwt = false
+
+[functions.fetch-listing]
+verify_jwt = false
+
+[functions.create-checkout-session]
+verify_jwt = false
+
+[functions.expert-review]
+verify_jwt = false

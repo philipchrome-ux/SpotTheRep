@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-ink-950 font-body text-slate-700 antialiased;
+    font-feature-settings: 'ss01' on;
+    overflow-x: hidden;
+  }
+  h1, h2, h3 {
+    @apply font-display tracking-tight;
+  }
+}
+
+@layer components {
+  /* eBay-style card: white surface, light grey border, soft depth. */
+  .ror-card {
+    @apply rounded-[20px] border border-ink-700 bg-white shadow-card;
+    box-shadow:
+      0 1px 2px 0 rgba(15, 23, 42, 0.05),
+      0 8px 30px -12px rgba(15, 23, 42, 0.1);
+  }
+  /* Smooth tab/section transitions. */
+  .view-enter {
+    animation: view-enter 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@layer utilities {
+  /* Holographic sheen for the security seal strip. */
+  .holo-seal {
+    background:
+      linear-gradient(120deg, rgba(54, 101, 243, 0.08), rgba(16, 185, 129, 0.06) 40%, rgba(148, 163, 184, 0.08) 70%, rgba(54, 101, 243, 0.08));
+    background-size: 220% 220%;
+    animation: holo-shift 7s ease-in-out infinite;
+  }
+}
+
+@keyframes holo-shift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+@keyframes view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SpotTheRep Extension Settings</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    body { background: #020617; color: #e2e8f0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .card { width: 100%; max-width: 440px; background: #0f172a; border: 1px solid #1e293b; border-radius: 20px; padding: 24px; }
+    .logo { width: 44px; height: 44px; border-radius: 12px; background: #020617; color: #22D3EE; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px -6px rgba(34,211,238,.35); margin-bottom: 14px; }
+    h1 { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
+    p.sub { font-size: 13px; line-height: 1.6; color: #94a3b8; margin-top: 4px; }
+    label { display: block; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; margin: 18px 0 6px; }
+    input[type="url"] { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid #1e293b; background: #020617; color: #e2e8f0; font-size: 14px; outline: none; }
+    input[type="url"]:focus { border-color: rgba(34,211,238,.5); }
+    .hint { font-size: 11px; color: #64748b; margin-top: 6px; line-height: 1.5; }
+    .radios { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+    .radio-card { border: 1px solid #1e293b; border-radius: 14px; padding: 12px; cursor: pointer; background: #020617; }
+    .radio-card.active { border-color: #22D3EE; box-shadow: 0 0 18px -6px rgba(34,211,238,.5); }
+    .radio-card strong { display: block; font-size: 13px; color: #f1f5f9; }
+    .radio-card span { display: block; font-size: 11px; color: #94a3b8; margin-top: 3px; line-height: 1.4; }
+    button.save { margin-top: 20px; width: 100%; padding: 12px; border-radius: 12px; border: none; background: #22D3EE; color: #020617; font-size: 14px; font-weight: 800; cursor: pointer; }
+    button.save:hover { box-shadow: 0 8px 24px -8px rgba(34,211,238,.6); }
+    .saved { text-align: center; font-size: 12px; color: #10B981; margin-top: 10px; min-height: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+    </div>
+    <h1>SpotTheRep Extension</h1>
+    <p class="sub">Choose how scans open from eBay item pages and where the web app lives.</p>
+
+    <label for="appUrl">Web app URL</label>
+    <input id="appUrl" type="url" placeholder="https://your-spottherep-domain.com" />
+    <p class="hint">Used for the "Open in web app window" option and the share-target popup. Leave as default to use the hosted SpotTheRep instance.</p>
+
+    <label>Open scans with</label>
+    <div class="radios">
+      <div class="radio-card" data-mode="drawer">
+        <strong>Slide-over drawer</strong>
+        <span>Report card slides over the eBay page, powered by Gemini directly.</span>
+      </div>
+      <div class="radio-card" data-mode="popup">
+        <strong>Web app window</strong>
+        <span>Opens a small SpotTheRep window that scans via the share-target link.</span>
+      </div>
+    </div>
+
+    <button class="save" id="save">Save settings</button>
+    <div class="saved" id="saved"></div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
