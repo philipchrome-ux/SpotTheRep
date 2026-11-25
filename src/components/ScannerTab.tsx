@@ -12,6 +12,8 @@ import {
   Footprints,
   ShoppingBag,
   Watch,
+  UploadCloud,
+  FileSearch,
 } from 'lucide-react';
 import { analyzeItemWithGemini } from '../lib/gemini';
 import { supabase, uploadItemPhotos, ScanRecord } from '../lib/supabase';
@@ -127,97 +129,114 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
   const getVerdictStyle = (verdict: ScanRecord['verdict']) => {
     if (verdict === 'AUTHENTIC') {
       return {
-        badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40',
-        bar: 'bg-emerald-500',
-        icon: <CheckCircle2 className="w-5 h-5 text-emerald-400" />,
+        badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 shadow-emerald-500/10',
+        bar: 'bg-gradient-to-r from-emerald-500 to-teal-400',
+        glow: 'border-emerald-500/30',
+        icon: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
         label: 'LIKELY AUTHENTIC',
       };
     }
     if (verdict === 'REP') {
       return {
-        badge: 'bg-red-500/15 text-red-400 border-red-500/40',
-        bar: 'bg-red-500',
-        icon: <XCircle className="w-5 h-5 text-red-400" />,
+        badge: 'bg-rose-500/15 text-rose-300 border-rose-500/40 shadow-rose-500/10',
+        bar: 'bg-gradient-to-r from-rose-600 to-red-400',
+        glow: 'border-rose-500/30',
+        icon: <XCircle className="w-4 h-4 text-rose-400" />,
         label: 'HIGH REPLICA RISK',
       };
     }
     return {
-      badge: 'bg-amber-500/15 text-amber-400 border-amber-500/40',
-      bar: 'bg-amber-500',
-      icon: <AlertTriangle className="w-5 h-5 text-amber-400" />,
-      label: 'INCONCLUSIVE — MORE ANGLES NEEDED',
+      badge: 'bg-amber-500/15 text-amber-300 border-amber-500/40 shadow-amber-500/10',
+      bar: 'bg-gradient-to-r from-amber-500 to-yellow-400',
+      glow: 'border-amber-500/30',
+      icon: <AlertTriangle className="w-4 h-4 text-amber-400" />,
+      label: 'INCONCLUSIVE — ADD ANGLES',
     };
   };
 
   return (
-    <div className="space-y-5">
-      {/* Main Scanner Card */}
-      <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-xl">
-        <div className="mb-4">
-          <h2 className="text-base sm:text-lg font-bold text-white">Instant AI Forensic Scan</h2>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Upload photos before buying on Vinted, Depop, or eBay—or generate a verifiable Certificate ID.
-          </p>
+    <div className="space-y-6">
+      {/* Main Glass Studio Card */}
+      <div className="rounded-3xl bg-white/[0.03] backdrop-blur-xl border border-white/10 border-t-white/20 p-5 sm:p-6 shadow-2xl space-y-5">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
+              1. Select Category & Angles
+            </h2>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Tailors forensic inspection points to your item type
+            </p>
+          </div>
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 text-zinc-300">
+            Step 1 of 2
+          </span>
         </div>
 
-        {/* Category Selector */}
-        <div className="grid grid-cols-3 gap-2 mb-4">
+        {/* Category Tiles */}
+        <div className="grid grid-cols-3 gap-2.5">
           {[
             { id: 'sneakers', label: 'Sneakers', Icon: Footprints },
             { id: 'bags', label: 'Luxury Bags', Icon: ShoppingBag },
             { id: 'watches', label: 'Watches', Icon: Watch },
-          ].map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setCategory(id as 'sneakers' | 'bags' | 'watches')}
-              className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold border transition-all ${
-                category === id
-                  ? 'bg-red-600 text-white border-red-500 shadow-md shadow-red-600/20'
-                  : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-zinc-200'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+          ].map(({ id, label, Icon }) => {
+            const active = category === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setCategory(id as 'sneakers' | 'bags' | 'watches')}
+                className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl text-xs font-bold border transition-all duration-200 ${
+                  active
+                    ? 'bg-gradient-to-b from-rose-500/20 to-rose-600/10 text-white border-rose-500/60 shadow-lg shadow-rose-600/15 ring-1 ring-rose-500/30'
+                    : 'bg-black/40 text-zinc-400 border-white/[0.08] hover:border-white/20 hover:text-zinc-200'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? 'text-rose-400' : 'text-zinc-500'}`} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Photo Angle Guide */}
-        <div className="bg-zinc-950/90 border border-zinc-800/80 rounded-xl p-3.5 mb-4">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">
-            Recommended Photo Angles ({category})
-          </p>
-          <div className="grid grid-cols-2 gap-2">
+        {/* Shot Checklist */}
+        <div className="rounded-2xl bg-black/50 border border-white/[0.08] p-4">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-zinc-400 mb-3">
+            <Camera className="w-3.5 h-3.5 text-rose-400" />
+            <span>Recommended Shot Checklist ({category})</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {ANGLE_GUIDES[category].map((angle, idx) => (
-              <div key={idx} className="text-xs text-zinc-300 flex items-center gap-2">
-                <span className="w-4 h-4 rounded-full bg-zinc-800 border border-zinc-700 text-[10px] font-bold flex items-center justify-center text-zinc-300 shrink-0">
+              <div
+                key={idx}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/[0.02] border border-white/[0.05] text-xs text-zinc-300"
+              >
+                <span className="w-5 h-5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-[10px] font-extrabold flex items-center justify-center text-rose-300 shrink-0">
                   {idx + 1}
                 </span>
-                <span className="truncate">{angle}</span>
+                <span className="truncate font-medium">{angle}</span>
               </div>
             ))}
           </div>
         </div>
 
         {/* Form */}
-        <form onSubmit={handleRunScan} className="space-y-3.5">
+        <form onSubmit={handleRunScan} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-              Item Name & Model <span className="text-red-500">*</span>
+            <label className="block text-xs font-bold text-zinc-200 mb-1.5">
+              Item Name & Model <span className="text-rose-500">*</span>
             </label>
             <input
               type="text"
               value={itemTitle}
               onChange={(e) => setItemTitle(e.target.value)}
               placeholder="e.g., Zegna Triple Stitch, Jordan 1 Chicago, LV Neverfull"
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500 transition"
+              className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 transition"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+              <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                 SKU / Serial / Date Code
               </label>
               <input
@@ -225,11 +244,11 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
                 value={serialOrSku}
                 onChange={(e) => setSerialOrSku(e.target.value)}
                 placeholder="Optional (e.g., DD1391-100)"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500 transition"
+                className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 transition"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+              <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                 Vinted / Depop / eBay URL
               </label>
               <input
@@ -237,21 +256,3 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
                 value={listingUrl}
                 onChange={(e) => setListingUrl(e.target.value)}
                 placeholder="Optional listing link"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500 transition"
-              />
-            </div>
-          </div>
-
-          {/* Photo Upload Dropzone + Previews */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-semibold text-zinc-300">
-                Upload Item Photos (Up to 6) <span className="text-red-500">*</span>
-              </label>
-              <span className="text-[11px] text-zinc-500">{files.length}/6 uploaded</span>
-            </div>
-
-            <label className="flex flex-col items-center justify-center w-full py-4 px-4 rounded-xl bg-zinc-950 border-2 border-dashed border-zinc-800 hover:border-red-500/60 cursor-pointer transition group">
-              <Camera className="w-5 h-5 text-zinc-400 group-hover:text-red-400 mb-1.5 transition" />
-              <span className="text-xs font-semibold text-zinc-200">
-                Tap to select or take photos
