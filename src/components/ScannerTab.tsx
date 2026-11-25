@@ -70,3 +70,75 @@ export const ScanTab: React.FC<{ stripePaymentLink: string }> = ({ stripePayment
       setLoading(false);
     }
   };
+  const handleUnlock = () => {
+    if (!scanResult) return;
+    localStorage.setItem('spottherep_pending_scan_id', scanResult.id);
+    const sep = stripePaymentLink.includes('?') ? '&' : '?';
+    window.location.href = `${stripePaymentLink}${sep}client_reference_id=${scanResult.id}`;
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-3xl bg-white/[0.03] backdrop-blur-xl border border-white/10 border-t-white/20 p-5 shadow-2xl space-y-5">
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            { id: 'sneakers', label: 'Sneakers', Icon: Footprints },
+            { id: 'bags', label: 'Bags', Icon: ShoppingBag },
+            { id: 'watches', label: 'Watches', Icon: Watch },
+          ].map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setCategory(id as 'sneakers' | 'bags' | 'watches')}
+              className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-xs font-bold border transition ${
+                category === id
+                  ? 'bg-rose-500/20 text-white border-rose-500/60 shadow-lg shadow-rose-600/15'
+                  : 'bg-black/40 text-zinc-400 border-white/[0.08] hover:text-white'
+              }`}
+            >
+              <Icon className={`w-4 h-4 ${category === id ? 'text-rose-400' : 'text-zinc-500'}`} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="rounded-2xl bg-black/50 border border-white/[0.08] p-3.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-zinc-400 mb-2.5">
+            <Camera className="w-3.5 h-3.5 text-rose-400" />
+            <span>Recommended Shots ({category})</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {GUIDES[category].map((angle, i) => (
+              <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.02] border border-white/[0.05] text-xs text-zinc-300">
+                <span className="w-4 h-4 rounded-md bg-rose-500/20 text-[10px] font-bold flex items-center justify-center text-rose-300">{i + 1}</span>
+                <span className="truncate">{angle}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <form onSubmit={handleRunScan} className="space-y-4">
+          <input
+            type="text"
+            value={itemTitle}
+            onChange={(e) => setItemTitle(e.target.value)}
+            placeholder="Item Name & Model * (e.g., Zegna Triple Stitch)"
+            className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={serialOrSku}
+              onChange={(e) => setSerialOrSku(e.target.value)}
+              placeholder="SKU / Serial (Optional)"
+              className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500"
+            />
+            <input
+              type="url"
+              value={listingUrl}
+              onChange={(e) => setListingUrl(e.target.value)}
+              placeholder="Vinted / eBay URL (Optional)"
+              className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500"
+            />
+          </div>
