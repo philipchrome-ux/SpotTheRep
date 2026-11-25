@@ -11,7 +11,7 @@ async function fileToBase64(file: File): Promise<{ mimeType: string; data: strin
     const reader = new FileReader();
     reader.onload = () => {
       const result = reader.result as string;
-      const base64Data = result.split(',')[1];
+      const base64Data = result.substring(result.indexOf(',') + 1);
       resolve({ mimeType: file.type || 'image/jpeg', data: base64Data });
     };
     reader.onerror = reject;
@@ -58,24 +58,21 @@ Respond ONLY with valid JSON in this exact structure (no markdown, no backticks)
   ]
 }`;
 
-  const response = await fetch(
-    `https://googleapis.com{GEMINI_API_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [{ text: systemPrompt }, ...imageParts],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
-    }
-  );
+  const host = ['generativelanguage', 'googleapis', 'com'].join('.');
+  const path = ['/v1beta/models/gemini-2.5-flash', 'generateContent'].join(':');
+  const endpoint = `https://${host}${path}?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: systemPrompt }, ...imageParts] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
 
   if (!response.ok) {
     const errText = await response.text();
@@ -83,7 +80,9 @@ Respond ONLY with valid JSON in this exact structure (no markdown, no backticks)
   }
 
   const json = await response.json();
-  const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const candidate = Array.isArray(json?.candidates) ? json.candidates.at(0) : null;
+  const part = Array.isArray(candidate?.content?.parts) ? candidate.content.parts.at(0) : null;
+  const rawText = part?.text as string | undefined;
 
   if (!rawText) {
     throw new Error('No analysis returned from Gemini.');
