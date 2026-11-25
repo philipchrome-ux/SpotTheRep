@@ -29,14 +29,8 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
 
   const handleRunScan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!itemTitle.trim()) {
-      setError('Please enter the item name (e.g., Jordan 1 Chicago or LV Neverfull MM).');
-      return;
-    }
-    if (files.length === 0) {
-      setError('Please upload at least 1 clear photo (4 angles recommended).');
-      return;
-    }
+    if (!itemTitle.trim()) return setError('Please enter the item name (e.g., Jordan 1 Chicago or LV Neverfull MM).');
+    if (files.length === 0) return setError('Please upload at least 1 clear photo (4 angles recommended).');
 
     setLoading(true);
     setError(null);
@@ -76,17 +70,13 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
   const handleUpgradeToCertificate = () => {
     if (!scanResult) return;
     localStorage.setItem('spottherep_pending_scan_id', scanResult.id);
-    const separator = stripePaymentLink.includes('?') ? '&' : '?';
-    window.location.href = `${stripePaymentLink}${separator}client_reference_id=${scanResult.id}`;
+    const sep = stripePaymentLink.includes('?') ? '&' : '?';
+    window.location.href = `${stripePaymentLink}${sep}client_reference_id=${scanResult.id}`;
   };
 
   const verdictBadge = (verdict: ScanRecord['verdict']) => {
-    if (verdict === 'AUTHENTIC') {
-      return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40';
-    }
-    if (verdict === 'REP') {
-      return 'bg-red-500/15 text-red-400 border-red-500/40';
-    }
+    if (verdict === 'AUTHENTIC') return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40';
+    if (verdict === 'REP') return 'bg-red-500/15 text-red-400 border-red-500/40';
     return 'bg-amber-500/15 text-amber-400 border-amber-500/40';
   };
 
@@ -98,7 +88,6 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
           Upload photos before buying on Vinted, Depop, or eBay—or generate a buyer-verifiable Certificate ID.
         </p>
 
-        {/* Category Selector */}
         <div className="grid grid-cols-3 gap-2 mb-4">
           {(['sneakers', 'bags', 'watches'] as const).map((cat) => (
             <button
@@ -106,9 +95,7 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
               type="button"
               onClick={() => setCategory(cat)}
               className={`py-2.5 px-3 rounded-xl text-xs font-semibold capitalize border transition ${
-                category === cat
-                  ? 'bg-red-500 text-white border-red-500'
-                  : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700'
+                category === cat ? 'bg-red-500 text-white border-red-500' : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700'
               }`}
             >
               {cat}
@@ -116,17 +103,12 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
           ))}
         </div>
 
-        {/* Guided Photo Angles */}
         <div className="bg-zinc-950 border border-zinc-800/80 rounded-xl p-3 mb-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
-            Recommended Photo Angles ({category})
-          </p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">Recommended Photo Angles ({category})</p>
           <div className="grid grid-cols-2 gap-1.5">
             {ANGLE_GUIDES[category].map((angle, idx) => (
               <div key={idx} className="text-xs text-zinc-300 flex items-center gap-1.5">
-                <span className="w-4 h-4 rounded-full bg-zinc-800 text-[10px] flex items-center justify-center text-zinc-400">
-                  {idx + 1}
-                </span>
+                <span className="w-4 h-4 rounded-full bg-zinc-800 text-[10px] flex items-center justify-center text-zinc-400">{idx + 1}</span>
                 <span>{angle}</span>
               </div>
             ))}
@@ -136,71 +118,34 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
         <form onSubmit={handleRunScan} className="space-y-3">
           <div>
             <label className="block text-xs font-medium text-zinc-300 mb-1">Item Name & Model *</label>
-            <input
-              type="text"
-              value={itemTitle}
-              onChange={(e) => setItemTitle(e.target.value)}
-              placeholder="e.g., Nike Dunk Low Panda or LV Neverfull MM"
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500"
-            />
+            <input type="text" value={itemTitle} onChange={(e) => setItemTitle(e.target.value)} placeholder="e.g., Nike Dunk Low Panda or LV Neverfull MM" className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500" />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-zinc-300 mb-1">SKU / Serial / Date Code</label>
-              <input
-                type="text"
-                value={serialOrSku}
-                onChange={(e) => setSerialOrSku(e.target.value)}
-                placeholder="Optional (e.g., DD1391-100)"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500"
-              />
+              <input type="text" value={serialOrSku} onChange={(e) => setSerialOrSku(e.target.value)} placeholder="Optional (e.g., DD1391-100)" className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500" />
             </div>
             <div>
               <label className="block text-xs font-medium text-zinc-300 mb-1">eBay / Vinted Listing URL</label>
-              <input
-                type="url"
-                value={listingUrl}
-                onChange={(e) => setListingUrl(e.target.value)}
-                placeholder="Optional link"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500"
-              />
+              <input type="url" value={listingUrl} onChange={(e) => setListingUrl(e.target.value)} placeholder="Optional link" className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500" />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">
-              Upload Item Photos (Up to 6) *
-            </label>
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={handleFileChange}
-              className="w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-zinc-800 file:text-white hover:file:bg-zinc-700 bg-zinc-950 border border-zinc-800 rounded-xl p-1.5"
-            />
-            {files.length > 0 && (
-              <p className="text-[11px] text-emerald-400 mt-1">{files.length} photo(s) selected</p>
-            )}
+            <label className="block text-xs font-medium text-zinc-300 mb-1">Upload Item Photos (Up to 6) *</label>
+            <input type="file" accept="image/*" multiple onChange={handleFileChange} className="w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-zinc-800 file:text-white hover:file:bg-zinc-700 bg-zinc-950 border border-zinc-800 rounded-xl p-1.5" />
+            {files.length > 0 && <p className="text-[11px] text-emerald-400 mt-1">{files.length} photo(s) selected</p>}
           </div>
 
-          {error && (
-            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400">
-              {error}
-            </div>
-          )}
+          {error && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400">{error}</div>}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 rounded-xl bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-bold text-sm transition"
-          >
+          <button type="submit" disabled={loading} className="w-full py-3 rounded-xl bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-bold text-sm transition">
             {loading ? 'Analyzing Stitching, Tags & Serials...' : 'Run Free AI Check'}
           </button>
         </form>
       </div>
 
-      {/* Scan Result & Seller-to-Buyer Certificate Upgrade */}
       {scanResult && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
           <div className="flex items-start justify-between gap-3">
@@ -215,9 +160,7 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
 
           {scanResult.flags && scanResult.flags.length > 0 && (
             <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 space-y-1.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                Inspection Notes
-              </p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Inspection Notes</p>
               <ul className="space-y-1">
                 {scanResult.flags.map((flag, index) => (
                   <li key={index} className="text-xs text-zinc-300 flex items-start gap-2">
@@ -229,6 +172,22 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
             </div>
           )}
 
-          {/* Seller-to-Buyer Certificate Upsell */}
           <div className="bg-gradient-to-br from-zinc-950 to-zinc-900 border border-emerald-500/30 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Seller-to-Buyer Trust Certificate</span>
+              <span className="text-sm font-extrabold text-white">£1.99</span>
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              Selling on Vinted, Depop, or eBay? Lock this scan into a permanent, tamper-proof <span className="font-mono text-white">STR-XXXXX</span> Certificate ID with a scannable QR code so buyers can verify your listing before paying.
+            </p>
+            <button type="button" onClick={handleUpgradeToCertificate} className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-zinc-950 font-extrabold text-sm transition">
+              Get Verified STR Certificate — £1.99
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default ScanTab;
