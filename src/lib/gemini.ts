@@ -27,7 +27,7 @@ export async function analyzeItemWithGemini(params: {
   files: File[];
 }): Promise<AIAuthResponse> {
   if (!GEMINI_API_KEY) {
-    throw new Error('Missing VITE_GEMINI_API_KEY in .env');
+    throw new Error('Missing VITE_GEMINI_API_KEY in Vercel Environment Variables.');
   }
 
   const imageParts = await Promise.all(
