@@ -195,46 +195,40 @@ export const ScanTab: React.FC<ScanTabProps> = ({ stripePaymentLink }) => {
             disabled={loading}
             className="w-full py-3 rounded-xl bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-bold text-sm transition"
           >
-            {loading ? 'Analyzing Stitching, Tags & Serials...' : 'Run Free AI Scan'}
+            {loading ? 'Analyzing Stitching, Tags & Serials...' : 'Run Free AI Check'}
           </button>
         </form>
       </div>
 
-      {/* Scan Result Card */}
+      {/* Scan Result & Seller-to-Buyer Certificate Upgrade */}
       {scanResult && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs text-zinc-400">{scanResult.item_title}</p>
-              <h3 className="text-base font-bold text-white">AI Screening Verdict</h3>
+              <p className="text-[11px] uppercase tracking-wider text-zinc-400">AI Forensic Verdict</p>
+              <h3 className="text-base font-bold text-white">{scanResult.item_title}</h3>
             </div>
-            <span
-              className={`px-3 py-1 rounded-full text-xs font-extrabold border ${verdictBadge(
-                scanResult.verdict
-              )}`}
-            >
-              {scanResult.verdict === 'AUTHENTIC'
-                ? `LIKELY AUTHENTIC (${scanResult.confidence}%)`
-                : scanResult.verdict === 'REP'
-                ? `LIKELY REP (${scanResult.confidence}%)`
-                : `INCONCLUSIVE (${scanResult.confidence}%)`}
+            <span className={`px-3 py-1 rounded-full text-xs font-bold border ${verdictBadge(scanResult.verdict)}`}>
+              {scanResult.verdict} ({scanResult.confidence}%)
             </span>
           </div>
 
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-zinc-300">Visual Inspection Flags:</p>
-            <ul className="space-y-1.5">
-              {scanResult.flags.map((flag, i) => (
-                <li
-                  key={i}
-                  className="text-xs text-zinc-300 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 flex gap-2"
-                >
-                  <span className="text-red-400 font-bold">•</span>
-                  <span>{flag}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {scanResult.flags && scanResult.flags.length > 0 && (
+            <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Inspection Notes
+              </p>
+              <ul className="space-y-1">
+                {scanResult.flags.map((flag, index) => (
+                  <li key={index} className="text-xs text-zinc-300 flex items-start gap-2">
+                    <span className="text-red-400 mt-0.5">•</span>
+                    <span>{flag}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-          {/* Seller-to-Buyer Certificate Upgrade Box */}
-          <div className="bg-gradient-to-br from-zinc-950 to-zinc-900 border border-emerald-500/30 rounded-xl p-4 space-y-2.5">
+          {/* Seller-to-Buyer Certificate Upsell */}
+          <div className="bg-gradient-to-br from-zinc-950 to-zinc-900 border border-emerald-500/30 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
