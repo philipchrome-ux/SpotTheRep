@@ -59,7 +59,7 @@ Respond ONLY with valid JSON in this exact structure (no markdown, no backticks)
 }`;
 
   const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-  const path = ['/v1beta/models/gemini-2.5-flash', 'generateContent'].join(':');
+  const path = ['/v1beta/models/gemini-3.8-flash', 'generateContent'].join(':');
   const endpoint = `https://${host}${path}?key=${encodeURIComponent(GEMINI_API_KEY)}`;
 
   const response = await fetch(endpoint, {
