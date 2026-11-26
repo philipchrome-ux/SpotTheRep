@@ -6,16 +6,35 @@ export interface AIAuthResponse {
   flags: string[];
 }
 
-async function fileToBase64(file: File): Promise<{ mimeType: string; data: string }> {
+async function compressImage(file: File): Promise<{ mimeType: string; data: string }> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      const base64Data = result.substring(result.indexOf(',') + 1);
-      resolve({ mimeType: file.type || 'image/jpeg', data: base64Data });
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const maxDim = 1024;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d')?.drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      resolve({ mimeType: 'image/jpeg', data: dataUrl.split(',')[1] });
     };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
   });
 }
 
@@ -32,34 +51,21 @@ export async function analyzeItemWithGemini(params: {
 
   const imageParts = await Promise.all(
     params.files.slice(0, 6).map(async (file) => {
-      const { mimeType, data } = await fileToBase64(file);
+      const { mimeType, data } = await compressImage(file);
       return { inline_data: { mime_type: mimeType, data } };
     })
   );
 
   const systemPrompt = `You are an expert luxury, sneaker, and watch authentication analyst for SpotTheRep.
-Analyze the uploaded photos and item details for counterfeit indicators.
-Category: ${params.category}
-Item Title: ${params.itemTitle}
-Serial / Date Code / SKU: ${params.serialOrSku || 'Not provided'}
-Listing URL: ${params.listingUrl || 'Not provided'}
-
-Evaluate stitching density, typography/kerning on tags & heat stamps, material grain, logo proportions, hardware engraving, and serial/SKU consistency.
-If photos are too blurry, dark, or missing key authentication angles, return "INCONCLUSIVE".
-
-Respond ONLY with valid JSON (no markdown, no backticks):
-{
-  "verdict": "AUTHENTIC" | "REP" | "INCONCLUSIVE",
-  "confidence": 85,
-  "flags": [
-    "Clear plain-English observation 1",
-    "Clear plain-English observation 2",
-    "Clear plain-English observation 3"
-  ]
-}`;
+Analyze the uploaded photos for counterfeit indicators.
+Category: ${params.category} | Item: ${params.itemTitle} | SKU/Serial: ${params.serialOrSku || 'None'}
+Evaluate stitching density, tag/heat-stamp typography, material grain, logo proportions, and hardware engraving.
+If photos are blurry or missing key angles, return "INCONCLUSIVE".
+Respond ONLY with valid JSON:
+{"verdict":"AUTHENTIC"|"REP"|"INCONCLUSIVE","confidence":85,"flags":["Observation 1","Observation 2","Observation 3"]}`;
 
   const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'];
+  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'];
   let lastError = 'Gemini API error';
 
   for (const model of modelsToTry) {
@@ -77,18 +83,20 @@ Respond ONLY with valid JSON (no markdown, no backticks):
       });
 
       if (!response.ok) {
-        const errText = await response.text();
-        lastError = errText;
-        if ([404, 429, 503].includes(response.status)) continue;
-        throw new Error(`Gemini API error: ${errText}`);
+        lastError = await response.text();
+        if ([503, 429, 404].includes(response.status)) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        throw new Error(`Gemini API error: ${lastError}`);
       }
 
       const json = await response.json();
       const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text as string | undefined;
       if (!rawText) continue;
 
-      const cleanJson = rawText.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-      const parsed = JSON.parse(cleanJson) as AIAuthResponse;
+      const clean = rawText.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(clean) as AIAuthResponse;
 
       return {
         verdict: parsed.verdict || 'INCONCLUSIVE',
@@ -100,5 +108,5 @@ Respond ONLY with valid JSON (no markdown, no backticks):
     }
   }
 
-  throw new Error(`AI servers are temporarily busy (${lastError.slice(0, 120)}). Please try again.`);
+  throw new Error(`AI servers are temporarily busy (${lastError.slice(0, 100)}). Please try again.`);
 }
