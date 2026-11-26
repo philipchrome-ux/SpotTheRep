@@ -65,7 +65,7 @@ Respond ONLY with valid JSON:
 {"verdict":"AUTHENTIC"|"REP"|"INCONCLUSIVE","confidence":85,"flags":["Observation 1","Observation 2","Observation 3"]}`;
 
   const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'];
+  const modelsToTry = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'];
   let lastError = 'Gemini API error';
 
   for (const model of modelsToTry) {
@@ -84,8 +84,8 @@ Respond ONLY with valid JSON:
 
       if (!response.ok) {
         lastError = await response.text();
-        if ([503, 429, 404].includes(response.status)) {
-          await new Promise((r) => setTimeout(r, 1200));
+        if ([404, 429, 500, 502, 503, 504].includes(response.status)) {
+          await new Promise((r) => setTimeout(r, 800));
           continue;
         }
         throw new Error(`Gemini API error: ${lastError}`);
