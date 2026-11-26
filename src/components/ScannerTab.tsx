@@ -194,3 +194,149 @@ export const ScanTab: React.FC<ScanTabProps> = ({ mode, stripePaymentLink, onSca
           </form>
         </>
       )}
+      {mode === 'sites' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2 bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setSiteInputMode('url')}
+              className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
+                siteInputMode === 'url' ? 'bg-blue-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Paste eBay URL</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSiteInputMode('upload')}
+              className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
+                siteInputMode === 'upload' ? 'bg-blue-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload Screenshots</span>
+            </button>
+          </div>
+
+          <form onSubmit={handleRunScan} className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm text-center space-y-3">
+            <div className="w-11 h-11 mx-auto rounded-2xl bg-slate-100 flex items-center justify-center text-blue-600">
+              <Link2 className="w-5 h-5" />
+            </div>
+            <h2 className="text-base font-extrabold text-slate-900">Paste any listing link</h2>
+            <p className="text-xs text-slate-500">eBay, Vinted, Depop, Vestiaire, StockX, Grailed & Chrono24.</p>
+            <input
+              type="url"
+              value={listingUrl}
+              onChange={(e) => setListingUrl(e.target.value)}
+              placeholder="vinted.co.uk/items/... or ebay.co.uk/itm/..."
+              className="w-full bg-slate-100 rounded-2xl px-4 py-3 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <label className="block py-2.5 px-4 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs font-bold text-slate-700 cursor-pointer">
+              Upload listing screenshots ({filledCount}/6)
+              <input type="file" accept="image/*" multiple onChange={handleBulkFiles} className="hidden" />
+            </label>
+            <button type="submit" disabled={loading} className="w-full py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm">
+              {loading ? 'Scanning...' : 'Scan listing'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {mode === 'studio' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { id: 'slots', label: 'Photo Slots', Icon: Camera },
+              { id: 'trust', label: 'Trust Profile', Icon: UserCheck },
+              { id: 'decode', label: 'Code Decode', Icon: KeyRound },
+            ].map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setStudioTab(id as 'slots' | 'trust' | 'decode')}
+                className={`py-2 px-2 rounded-full text-xs font-bold border flex items-center justify-center gap-1 ${
+                  studioTab === id ? 'bg-blue-50 border-blue-500 text-blue-600' : 'bg-white border-slate-200 text-slate-600'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {studioTab === 'slots' && (
+            <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm space-y-3">
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">GUIDED PHOTO SLOTS</p>
+              <p className="text-xs text-slate-600">Hit all six slots and buyers (and our scanner) get everything they need.</p>
+              <input
+                type="text"
+                value={itemTitle}
+                onChange={(e) => setItemTitle(e.target.value)}
+                placeholder="Item title (e.g., Jordan 1 Chicago)"
+                className="w-full bg-slate-100 rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+              />
+              <div className="space-y-2">
+                {SLOTS.map((slot, idx) => (
+                  <label key={idx} className="flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-100/80 hover:bg-slate-100 cursor-pointer">
+                    <span className="flex items-center gap-2.5 text-xs font-bold text-slate-800">
+                      <Camera className="w-4 h-4 text-slate-400" />
+                      {slot}
+                    </span>
+                    <span className={`text-[10px] font-extrabold uppercase ${slotFiles[idx] ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {slotFiles[idx] ? 'READY' : 'EMPTY'}
+                    </span>
+                    <input type="file" accept="image/*" onChange={(e) => handleSlotFile(idx, e.target.files?.[0])} className="hidden" />
+                  </label>
+                ))}
+              </div>
+              <p className="text-center text-[10px] font-extrabold uppercase tracking-widest text-slate-400 pt-1">
+                {filledCount}/6 SLOTS COMPLETE
+              </p>
+              <button type="button" onClick={() => handleRunScan()} disabled={loading} className="w-full py-3 rounded-2xl bg-blue-600 text-white font-bold text-xs">
+                {loading ? 'Analyzing...' : 'Verify & Mint Certificate'}
+              </button>
+            </div>
+          )}
+
+          {studioTab === 'trust' && (
+            <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm text-center space-y-2">
+              <h3 className="text-sm font-extrabold text-slate-900">Verified Seller Trust Badge</h3>
+              <p className="text-xs text-slate-500">Complete all 6 photo slots to issue a buyer-verifiable STR-XXXXX Certificate ID.</p>
+            </div>
+          )}
+
+          {studioTab === 'decode' && <DecoderTab />}
+        </div>
+      )}
+
+      {error && <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">{error}</div>}
+
+      {scanResult && (
+        <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-md space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-extrabold text-slate-900">{scanResult.item_title}</h3>
+            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold ${
+              scanResult.verdict === 'AUTHENTIC' ? 'bg-emerald-50 text-emerald-700' :
+              scanResult.verdict === 'REP' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'
+            }`}>
+              {scanResult.verdict === 'AUTHENTIC' ? <CheckCircle2 className="w-3.5 h-3.5" /> : scanResult.verdict === 'REP' ? <XCircle className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+              {scanResult.verdict} ({scanResult.confidence}%)
+            </span>
+          </div>
+          <ul className="space-y-1.5 text-xs text-slate-600">
+            {scanResult.flags?.map((f, i) => <li key={i}>• {f}</li>)}
+          </ul>
+          <button
+            type="button"
+            onClick={handleUnlock}
+            className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
+          >
+            <span>Mint Official STR-XXXXX Certificate — £1.99</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
