@@ -45,9 +45,9 @@ Serial / Date Code / SKU: ${params.serialOrSku || 'Not provided'}
 Listing URL: ${params.listingUrl || 'Not provided'}
 
 Evaluate stitching density, typography/kerning on tags & heat stamps, material grain, logo proportions, hardware engraving, and serial/SKU consistency.
-If photos are too blurry, dark, or missing key authentication angles (such as size tag, heat stamp, or movement/dial), return "INCONCLUSIVE".
+If photos are too blurry, dark, or missing key authentication angles, return "INCONCLUSIVE".
 
-Respond ONLY with valid JSON in this exact structure (no markdown, no backticks):
+Respond ONLY with valid JSON (no markdown, no backticks):
 {
   "verdict": "AUTHENTIC" | "REP" | "INCONCLUSIVE",
   "confidence": 85,
@@ -59,7 +59,7 @@ Respond ONLY with valid JSON in this exact structure (no markdown, no backticks)
 }`;
 
   const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-  const modelsToTry = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'];
   let lastError = 'Gemini API error';
 
   for (const model of modelsToTry) {
@@ -72,32 +72,20 @@ Respond ONLY with valid JSON in this exact structure (no markdown, no backticks)
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: systemPrompt }, ...imageParts] }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: 'application/json',
-          },
+          generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
         }),
       });
 
       if (!response.ok) {
         const errText = await response.text();
         lastError = errText;
-        // Retry next model on 503 (overload), 429 (rate limit), or 404 (model unavailable)
-        if ([503, 429, 404, 500].includes(response.status)) {
-          continue;
-        }
+        if ([404, 429, 503].includes(response.status)) continue;
         throw new Error(`Gemini API error: ${errText}`);
       }
 
       const json = await response.json();
-      const candidate = Array.isArray(json?.candidates) ? json.candidates.at(0) : null;
-      const part = Array.isArray(candidate?.content?.parts) ? candidate.content.parts.at(0) : null;
-      const rawText = part?.text as string | undefined;
-
-      if (!rawText) {
-        lastError = 'No analysis returned from Gemini.';
-        continue;
-      }
+      const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text as string | undefined;
+      if (!rawText) continue;
 
       const cleanJson = rawText.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
       const parsed = JSON.parse(cleanJson) as AIAuthResponse;
@@ -105,16 +93,12 @@ Respond ONLY with valid JSON in this exact structure (no markdown, no backticks)
       return {
         verdict: parsed.verdict || 'INCONCLUSIVE',
         confidence: Math.min(100, Math.max(0, Number(parsed.confidence) || 50)),
-        flags: Array.isArray(parsed.flags)
-          ? parsed.flags.slice(0, 5)
-          : ['Unable to extract visual flags.'],
+        flags: Array.isArray(parsed.flags) ? parsed.flags.slice(0, 5) : ['Unable to extract visual flags.'],
       };
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
     }
   }
 
-  throw new Error(
-    `AI servers are temporarily busy (${lastError.slice(0, 120)}). Please try again in a few seconds.`
-  );
+  throw new Error(`AI servers are temporarily busy (${lastError.slice(0, 120)}). Please try again.`);
 }
