@@ -6,6 +6,7 @@ import {
 import { analyzeItemWithGemini } from '../lib/gemini';
 import { supabase, uploadItemPhotos, ScanRecord } from '../lib/supabase';
 import { DecoderTab } from './DecoderTab';
+import { EngineAccordion, ForensicScannerProgress } from './ScanProgressCard';
 import type { MainTab } from '../App';
 
 interface ScanTabProps {
