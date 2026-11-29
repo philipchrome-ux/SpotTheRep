@@ -1,151 +1,129 @@
-import React, { useState, useEffect } from 'react';
-import {
-  ShieldCheck, ScanSearch, Search, Bookmark, Wrench, KeyRound, Award, Sparkles,
-} from 'lucide-react';
-import { ScanTab } from './components/ScannerTab';
-import { VerifyTab } from './components/VerifyTab';
-import { LegalModal } from './components/LegalModal';
-import { createCertificate, supabase } from './lib/supabase';
+import React, { useState } from "react";
+import { Shield, ScanLine, Globe, Bookmark, Wrench, User, KeyRound } from "lucide-react";
+import { ScannerTab } from "./components/ScannerTab";
+import { EbaySearchPanel } from "./components/EbaySearchPanel";
 
-const STRIPE_PAYMENT_LINK =
-  (import.meta.env.VITE_STRIPE_PAYMENT_LINK as string) || 'https://stripe.com';
+type TabId = "scan" | "sites" | "vault" | "studio";
 
-export type MainTab = 'search' | 'sites' | 'vault' | 'studio';
-
-export function App() {
-  const [activeTab, setActiveTab] = useState<MainTab>('search');
-  const [legalOpen, setLegalOpen] = useState(false);
-  const [verifiedCertCode, setVerifiedCertCode] = useState<string>('');
-  const [issuingCert, setIssuingCert] = useState(false);
-  const [scansLeft, setScansLeft] = useState<number>(() => {
-    const saved = localStorage.getItem('str_free_scans');
-    return saved !== null ? Number(saved) : 3;
-  });
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const paymentSuccess = params.get('paid') === 'true' || params.get('payment') === 'success';
-    const sessionId = params.get('session_id') || `stripe_${Date.now()}`;
-    const pendingScanId = localStorage.getItem('spottherep_pending_scan_id');
-
-    if (paymentSuccess && pendingScanId) {
-      setIssuingCert(true);
-      (async () => {
-        try {
-          await supabase.from('scans').update({ is_paid: true }).eq('id', pendingScanId);
-          const cert = await createCertificate(pendingScanId, undefined, sessionId);
-          localStorage.removeItem('spottherep_pending_scan_id');
-          setVerifiedCertCode(cert.certificate_code);
-          setActiveTab('vault');
-          window.history.replaceState({}, document.title, window.location.pathname);
-        } catch (err) {
-          console.error('Certificate error:', err);
-        } finally {
-          setIssuingCert(false);
-        }
-      })();
-    }
-  }, []);
-
-  const decrementFreeScan = () => {
-    setScansLeft((prev) => {
-      const next = Math.max(0, prev - 1);
-      localStorage.setItem('str_free_scans', String(next));
-      return next;
-    });
-  };
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>("scan");
+  const [scansRemaining, setScansRemaining] = useState<number>(3);
+  const [ebayAutoQuery, setEbayAutoQuery] = useState<string>("");
+  const [listedPrice, setListedPrice] = useState<number | undefined>(undefined);
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-slate-950 flex flex-col justify-between font-sans pb-24">
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-300 px-4 py-3">
-        <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('search')}
-            className="flex items-center gap-2 text-left bg-transparent"
-          >
-            <div className="w-8 h-8 rounded-xl bg-blue-100 border border-blue-300 flex items-center justify-center">
-              <ShieldCheck className="w-5 h-5 text-blue-700" />
+    <div className="min-h-screen bg-slate-100 text-slate-950 flex flex-col font-sans antialiased">
+      {/* High-Contrast Top Header */}
+      <header className="sticky top-0 z-30 bg-white border-b-2 border-slate-950 px-4 py-3 shadow-sm">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
+          {/* Brand Logo */}
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-slate-950 text-white flex items-center justify-center shadow-[2px_2px_0px_#1d4ed8]">
+              <Shield className="w-5 h-5 stroke-[2.5]" />
             </div>
-            <span className="text-base font-black tracking-tight text-slate-950">
-              SpotThe<span className="text-red-600">Rep</span>
+            <span className="text-xl font-black tracking-tight text-slate-950">
+              SpotThe<span className="text-blue-700">Rep</span>
             </span>
-          </button>
-
-          <div className="px-2.5 py-1 rounded-full bg-slate-900 text-white text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1">
-            <Sparkles className="w-3 h-3 text-amber-400" />
-            <span>{scansLeft}/3 FREE SCANS LEFT</span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          {/* Scans Counter & Account Controls */}
+          <div className="flex items-center gap-2">
+            <div className="px-3 py-1.5 rounded-full bg-slate-950 text-white text-xs font-extrabold tracking-wide border border-slate-800">
+              {scansRemaining}/3 FREE SCANS LEFT
+            </div>
             <button
               type="button"
-              onClick={() => setActiveTab('vault')}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 border border-slate-300 hover:bg-slate-200 text-xs font-extrabold text-slate-900"
+              aria-label="Account Profile"
+              className="p-2 rounded-xl border-2 border-slate-950 bg-white text-slate-950 hover:bg-slate-950 hover:text-white transition-colors cursor-pointer"
             >
-              <Award className="w-3.5 h-3.5 text-slate-900" />
-              <span className="hidden sm:inline">Certificates</span>
+              <User className="w-4 h-4 stroke-[2.5]" />
             </button>
             <button
               type="button"
-              onClick={() => setLegalOpen(true)}
-              title="Terms & API Status"
-              className="w-8 h-8 rounded-xl bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-800 hover:bg-emerald-200"
+              aria-label="API Keys"
+              className="p-2 rounded-xl border-2 border-slate-950 bg-white text-slate-950 hover:bg-slate-950 hover:text-white transition-colors cursor-pointer"
             >
-              <KeyRound className="w-4 h-4" />
+              <KeyRound className="w-4 h-4 stroke-[2.5]" />
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-lg mx-auto px-4 py-5 space-y-5">
-        {issuingCert && (
-          <div className="p-4 rounded-2xl bg-emerald-100 border border-emerald-300 text-xs text-emerald-950 text-center font-extrabold">
-            Payment confirmed! Minting your SpotTheRep Certificate ID...
+      {/* Main Content Area */}
+      <main className="flex-1 max-w-3xl w-full mx-auto px-4 pt-5 pb-28 space-y-6">
+        {activeTab === "scan" && (
+          <>
+            <ScannerTab
+              scansRemaining={scansRemaining}
+              onDecrementScan={() => setScansRemaining((prev) => Math.max(0, prev - 1))}
+              onItemIdentified={(itemName, askingPrice) => {
+                setEbayAutoQuery(itemName);
+                setListedPrice(askingPrice);
+              }}
+            />
+            <EbaySearchPanel
+              initialQuery={ebayAutoQuery}
+              askingPrice={listedPrice}
+            />
+          </>
+        )}
+
+        {activeTab === "sites" && (
+          <div className="space-y-4">
+            <EbaySearchPanel
+              initialQuery={ebayAutoQuery}
+              askingPrice={listedPrice}
+            />
           </div>
         )}
 
-        {(activeTab === 'search' || activeTab === 'sites' || activeTab === 'studio') && (
-          <ScanTab
-            mode={activeTab}
-            stripePaymentLink={STRIPE_PAYMENT_LINK}
-            onScanComplete={decrementFreeScan}
-            onOpenDecoder={() => setActiveTab('studio')}
-          />
+        {activeTab === "vault" && (
+          <section className="bg-white border-2 border-slate-950 rounded-2xl p-6 shadow-[4px_4px_0px_#0f172a]">
+            <h2 className="text-lg font-black uppercase text-slate-950">My Forensic Vault</h2>
+            <p className="text-sm font-semibold text-slate-800 mt-1">
+              Saved authenticity checks, verdicts, and UK market price snapshots appear here.
+            </p>
+          </section>
         )}
 
-        {activeTab === 'vault' && <VerifyTab initialCode={verifiedCertCode} />}
+        {activeTab === "studio" && (
+          <section className="bg-white border-2 border-slate-950 rounded-2xl p-6 shadow-[4px_4px_0px_#0f172a]">
+            <h2 className="text-lg font-black uppercase text-slate-950">Seller Verification Studio</h2>
+            <p className="text-sm font-semibold text-slate-800 mt-1">
+              Generate tamper-evident buyer proof cards and live eBay UK pricing certificates.
+            </p>
+          </section>
+        )}
       </main>
 
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-300 px-2 py-2">
-        <div className="max-w-lg mx-auto grid grid-cols-4 gap-1">
+      {/* High-Contrast Bottom Navigation */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t-2 border-slate-950 px-2 py-2">
+        <div className="max-w-3xl mx-auto grid grid-cols-4 gap-1">
           {[
-            { id: 'search', label: 'Search & Check', Icon: ScanSearch },
-            { id: 'sites', label: 'Other Sites', Icon: Search },
-            { id: 'vault', label: 'My Vault', Icon: Bookmark },
-            { id: 'studio', label: 'Seller Studio', Icon: Wrench },
-          ].map(({ id, label, Icon }) => {
+            { id: "scan", label: "Search & Check", icon: ScanLine },
+            { id: "sites", label: "eBay UK Live", icon: Globe },
+            { id: "vault", label: "My Vault", icon: Bookmark },
+            { id: "studio", label: "Seller Studio", icon: Wrench },
+          ].map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id as MainTab)}
-                className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-extrabold transition ${
-                  active ? 'bg-blue-50 text-blue-700' : 'text-slate-800 hover:bg-slate-100'
+                onClick={() => setActiveTab(id as TabId)}
+                className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                  active
+                    ? "bg-slate-950 text-white"
+                    : "bg-white text-slate-900 hover:bg-slate-200"
                 }`}
               >
-                <Icon className={`w-5 h-5 mb-0.5 ${active ? 'text-blue-700' : 'text-slate-800'}`} />
+                <Icon className="w-5 h-5 mb-1 stroke-[2.25]" />
                 <span>{label}</span>
               </button>
             );
           })}
         </div>
       </nav>
-
-      <LegalModal isOpen={legalOpen} onClose={() => setLegalOpen(false)} />
     </div>
   );
 }
-
-export default App;
