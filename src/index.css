@@ -55,3 +55,47 @@
     transform: translateY(0);
   }
 }
+/* === SAFE HIGH-CONTRAST FIX (Add to bottom of src/index.css) === */
+
+/* 1. Fix white-on-white text in header, tabs, and report cards */
+header span,
+main h1,
+main h2,
+main h3,
+main p,
+main li {
+  color: #0f172a;
+}
+
+/* 2. Keep white text on dark navy & blue surfaces */
+.bg-slate-900 *,
+.bg-slate-950 *,
+.bg-\[\#0f172a\] *,
+.bg-\[\#1e293b\] *,
+.bg-blue-600 *,
+.bg-blue-700 *,
+button[class*="bg-slate-9"] *,
+button[class*="bg-blue-"] * {
+  color: #ffffff !important;
+}
+
+/* 3. Fix "Share Report" white button text & border */
+button:has(svg) {
+  border-color: #0f172a;
+}
+
+/* 4. Fix Key Red Flags list readability */
+[class*="bg-red-50"] li,
+[class*="bg-rose-50"] li,
+[class*="bg-red-50"] p,
+[class*="bg-rose-50"] p {
+  color: #7f1d1d !important;
+  font-weight: 600;
+}
+
+/* 5. Fix Confidence Ring center text & Summary/Detailed tabs */
+svg + div,
+[role="tablist"] button {
+  color: #0f172a !important;
+  font-weight: 700;
+}
