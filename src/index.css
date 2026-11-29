@@ -99,3 +99,56 @@ svg + div,
   color: #0f172a !important;
   font-weight: 700;
 }
+/* === HIGH-CONTRAST FIX FOR LIGHT CARDS, CHIPS & ALERTS === */
+
+/* 1. Header brand & light-background labels */
+header span,
+header button:not([class*="bg-slate-9"]) {
+  color: #0f172a !important;
+}
+
+/* 2. Engine accordion header & light surfaces */
+button.w-full.flex.items-center.justify-between span,
+.bg-white > div > span,
+.bg-slate-50 * {
+  color: #0f172a !important;
+}
+
+/* 3. Keep white text inside dark navy Engine dropdown & dark badges */
+.bg-slate-900 *,
+.bg-slate-950 *,
+.bg-\[\#0f172a\] *,
+.bg-\[\#111827\] *,
+.bg-\[\#1e293b\] *,
+.bg-blue-600 *,
+.bg-blue-700 *,
+[class*="bg-slate-9"] {
+  color: #ffffff !important;
+}
+
+/* 4. Fix active Engine card (light blue-slate highlight) */
+.bg-blue-100 *,
+[class*="bg-blue-100"] * {
+  color: #0f172a !important;
+}
+
+/* 5. Fix preset chips (Jordan 4 Bred, Prada Polo, LV Neverfull) */
+button.rounded-full,
+button[class*="bg-slate-100"],
+button[class*="bg-gray-100"] {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  border: 1.5px solid #0f172a !important;
+  font-weight: 700 !important;
+}
+
+/* 6. Fix yellow/amber warning banner text */
+[class*="bg-amber-50"],
+[class*="bg-amber-50"] p,
+[class*="bg-amber-50"] span,
+[class*="bg-yellow-50"],
+[class*="bg-yellow-50"] p,
+[class*="bg-yellow-50"] span {
+  color: #78350f !important;
+  font-weight: 700 !important;
+}
