@@ -177,3 +177,157 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </div>
       </div>
 
+      <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div className="flex justify-between items-center">
+          <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500 flex items-center gap-1">
+            <TrendingUp className="w-3.5 h-3.5 text-blue-600" /> PRICE INTELLIGENCE
+          </span>
+          <span className="text-xs font-extrabold text-slate-700">RRP {rrp}</span>
+        </div>
+        <div className="flex justify-between text-xs font-bold text-slate-800">
+          <span>Secondhand band</span>
+          <span>{secondhandBand}</span>
+        </div>
+        <div className="flex justify-between items-center bg-slate-100 rounded-2xl px-3.5 py-2.5">
+          <span className="text-xs font-bold text-slate-800">Value for money</span>
+          <span className="text-sm font-black text-slate-900">{valueScore}/10</span>
+        </div>
+        {soldComps.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500">RECENT SOLD COMPS</p>
+            {soldComps.map((c, i) => (
+              <div key={i} className="flex justify-between items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                <span className="font-semibold text-slate-800 truncate pr-2">{c.title}</span>
+                <span className="font-extrabold text-emerald-700 shrink-0">{c.price} · {c.date}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-slate-700">Flip Offer (£):</span>
+          <input type="number" value={offerPrice} onChange={(e) => setOfferPrice(e.target.value)}
+            className="w-24 bg-slate-100 border border-slate-300 rounded-xl px-2.5 py-1.5 font-bold text-slate-900" />
+          <span className={`font-black ${estProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+            Est. Margin: £{estProfit}
+          </span>
+        </div>
+      </div>
+
+      <div className="bg-emerald-50 border border-emerald-200 rounded-3xl p-5 space-y-3">
+        <p className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-800 flex items-center gap-1">
+          <Search className="w-3.5 h-3.5" /> FIND ME A REAL ONE
+        </p>
+        <p className="text-xs text-slate-800">
+          Skip the risk. Search verified marketplaces for an authentic <strong>{detectedTitle}</strong>.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          {[
+            { name: 'StockX', url: `https://stockx.com/search?s=${encodeURIComponent(detectedTitle)}` },
+            { name: 'Vestiaire', url: `https://www.vestiairecollective.com/search/?q=${encodeURIComponent(detectedTitle)}` },
+            { name: 'Chrono24', url: `https://www.chrono24.co.uk/search/index.htm?query=${encodeURIComponent(detectedTitle)}` },
+            { name: 'Farfetch', url: `https://www.farfetch.com/uk/shopping/men/search/items.aspx?q=${encodeURIComponent(detectedTitle)}` },
+          ].map((m) => (
+            <a key={m.name} href={m.url} target="_blank" rel="noreferrer"
+              className="py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900 flex items-center justify-center gap-1.5 hover:bg-slate-50">
+              <ExternalLink className="w-3.5 h-3.5 text-emerald-700" /> {m.name}
+            </a>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <p className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500">SELLER RISK ASSESSMENT</p>
+        <p className="text-xs font-medium text-slate-800 bg-slate-100 rounded-2xl p-3.5">{sellerAssessment}</p>
+
+        {components.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <p className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500">COMPONENT BREAKDOWN</p>
+            {components.map((comp, i) => (
+              <div key={i} className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-black text-slate-900">{comp.name}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    comp.status === 'Pass' ? 'bg-emerald-100 text-emerald-800' : comp.status === 'Warning' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800'
+                  }`}>{comp.status}</span>
+                </div>
+                <p className="text-xs text-slate-700">{comp.detail}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {verifiedDetails.length > 0 && (
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 space-y-1.5">
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">VERIFIED DETAILS ({verifiedDetails.length})</p>
+            {verifiedDetails.map((d, i) => <p key={i} className="text-xs font-medium text-slate-800">✓ {d}</p>)}
+          </div>
+        )}
+
+        {flags.length > 0 && (
+          <div className="rounded-2xl bg-red-50 border border-red-200 p-3.5 space-y-1.5">
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-red-800">RED FLAGS & CONCERNS ({flags.length})</p>
+            {flags.map((f, i) => <p key={i} className="text-xs font-semibold text-slate-900">⚠ {f}</p>)}
+          </div>
+        )}
+
+        {sellerQuestions.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            <p className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500">QUESTIONS TO ASK THE SELLER</p>
+            {sellerQuestions.map((q, i) => (
+              <div key={i} className="bg-slate-100 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800">• {q}</div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3">
+        {photos.length > 0 && (
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500 mb-2">SCANNED PHOTOS ({photos.length})</p>
+            <div className="grid grid-cols-3 gap-2">
+              {photos.map((u, i) => (
+                <img key={i} src={u} alt={`Scan ${i + 1}`} className="w-full h-20 object-cover rounded-xl border border-slate-200" />
+              ))}
+            </div>
+          </div>
+        )}
+
+        <button type="button" onClick={onUnlock}
+          className="w-full py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm">
+          <ShieldCheck className="w-4 h-4" /> Mint Official {caseCode} Certificate — £1.99
+        </button>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={handleShare}
+            className="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-1.5">
+            <Share2 className="w-3.5 h-3.5" /> {copied ? 'Copied!' : 'Share Report'}
+          </button>
+          <button type="button" onClick={() => window.print()}
+            className="py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5">
+            <Download className="w-3.5 h-3.5" /> Download
+          </button>
+        </div>
+
+        <button type="button" onClick={onUnlock}
+          className="w-full py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-bold flex items-center justify-center gap-1.5">
+          <FileWarning className="w-3.5 h-3.5" /> Generate Dispute Evidence Pack
+        </button>
+
+        <button type="button" onClick={onReset}
+          className="w-full py-2.5 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5">
+          <RotateCcw className="w-3.5 h-3.5" /> Scan another listing
+        </button>
+      </div>
+
+      <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm text-center space-y-2">
+        <p className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500">SECURITY SEAL</p>
+        <p className="text-lg font-black text-slate-900">Case #{caseCode}</p>
+        <p className="text-xs text-slate-600">Anyone can verify this report at spottherep.app/verify/{caseCode}</p>
+        <button type="button" onClick={onUnlock}
+          className="w-full py-3 rounded-2xl bg-blue-600 text-white font-bold text-xs flex items-center justify-center gap-1.5">
+          <QrCode className="w-4 h-4" /> QR Certificate
+        </button>
+      </div>
+    </div>
+  );
+};
