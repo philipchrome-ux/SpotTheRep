@@ -1,12 +1,13 @@
 import React from "react";
-import { ShieldAlert, ShieldCheck, HelpCircle, Check, X } from "lucide-react";
+import { ShieldAlert, ShieldCheck, HelpCircle, Check, X, RotateCcw } from "lucide-react";
 import { ForensicResult } from "../lib/gemini";
 
 interface ForensicReportCardProps {
   report: ForensicResult;
+  onNewScan?: () => void;
 }
 
-export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({ report }) => {
+export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({ report, onNewScan }) => {
   const verdictConfig = {
     AUTHENTIC: {
       bg: "bg-emerald-950",
@@ -35,19 +36,19 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({ report }
       {/* High-Contrast Verdict Banner */}
       <div className={`${verdictConfig.bg} text-white p-5 flex items-center justify-between gap-4`}>
         <div className="flex items-center gap-3">
-          <Icon className="w-8 h-8 shrink-0" />
+          <Icon className="w-8 h-8 shrink-0 text-white" />
           <div>
             <span
               className={`inline-block px-2.5 py-0.5 rounded text-xs font-black uppercase tracking-wider ${verdictConfig.badge}`}
             >
               {verdictConfig.label}
             </span>
-            <h3 className="text-lg font-black mt-1">{report.identifiedItemName}</h3>
+            <h3 className="text-lg font-black mt-1 text-white">{report.identifiedItemName}</h3>
           </div>
         </div>
         <div className="text-right shrink-0">
-          <p className="text-[11px] font-extrabold uppercase text-slate-300">Confidence</p>
-          <p className="text-2xl font-black">{report.confidenceScore}%</p>
+          <p className="text-[11px] font-extrabold uppercase text-slate-200">Confidence</p>
+          <p className="text-2xl font-black text-white">{report.confidenceScore}%</p>
         </div>
       </div>
 
@@ -92,6 +93,20 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({ report }
             </ul>
           </div>
         </div>
+
+        {/* High-Contrast New Upload & Scan Action */}
+        {onNewScan && (
+          <div className="pt-2 border-t-2 border-slate-200">
+            <button
+              type="button"
+              onClick={onNewScan}
+              className="w-full py-3 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 text-white font-black text-xs uppercase tracking-wider border-2 border-slate-950 shadow-[3px_3px_0px_#1d4ed8] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+              Start New Upload & Scan
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

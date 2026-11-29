@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Camera, Upload, Cpu, CheckCircle2, Loader2 } from "lucide-react";
+import React, { useState, useRef } from "react";
+import { Camera, Upload, Cpu, CheckCircle2, Loader2, RotateCcw } from "lucide-react";
 import { analyzeItemAuthenticity, ForensicResult } from "../lib/gemini";
 import { ForensicReportCard } from "./ForensicReportCard";
 
@@ -33,6 +33,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const [report, setReport] = useState<ForensicResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const topSectionRef = useRef<HTMLElement | null>(null);
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -44,8 +47,22 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       setImagePreview(result);
       const base64Data = result.split(",")[1];
       setImageBase64(base64Data);
+      setError(null);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleNewScan = () => {
+    setReport(null);
+    setImagePreview(null);
+    setImageBase64(null);
+    setItemHint("");
+    setAskingPrice("");
+    setError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+    topSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const handleRunScan = async () => {
@@ -79,19 +96,37 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     }
   };
 
+  const hasActiveData = Boolean(report || imagePreview || itemHint.trim() || askingPrice.trim());
+
   return (
     <div className="space-y-6">
-      <section className="bg-white border-2 border-slate-950 rounded-2xl p-5 shadow-[4px_4px_0px_#0f172a]">
-        <div className="flex items-center justify-between mb-4">
+      <section
+        ref={topSectionRef}
+        className="bg-white border-2 border-slate-950 rounded-2xl p-5 shadow-[4px_4px_0px_#0f172a]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div className="flex items-center gap-2">
             <Cpu className="w-5 h-5 text-slate-950 stroke-[2.5]" />
             <h2 className="text-base font-black uppercase tracking-wider text-slate-950">
               AI Forensic Engine
             </h2>
           </div>
-          <span className="text-xs font-black px-2.5 py-1 rounded-md bg-slate-950 text-white">
-            {scansRemaining} CREDITS
-          </span>
+
+          <div className="flex items-center gap-2">
+            {hasActiveData && (
+              <button
+                type="button"
+                onClick={handleNewScan}
+                className="inline-flex items-center gap-1.5 text-xs font-black px-3 py-1 rounded-md bg-white hover:bg-slate-100 text-slate-950 border-2 border-slate-950 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" />
+                New Upload & Scan
+              </button>
+            )}
+            <span className="text-xs font-black px-2.5 py-1 rounded-md bg-slate-950 text-white">
+              {scansRemaining} CREDITS
+            </span>
+          </div>
         </div>
 
         {/* High-Contrast Engine Selector */}
@@ -129,11 +164,16 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         <div className="space-y-3">
           <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-950 rounded-xl p-5 bg-slate-50 hover:bg-slate-100 cursor-pointer transition-colors">
             {imagePreview ? (
-              <img
-                src={imagePreview}
-                alt="Uploaded item preview"
-                className="max-h-56 rounded-lg border-2 border-slate-950 object-contain"
-              />
+              <div className="text-center space-y-2">
+                <img
+                  src={imagePreview}
+                  alt="Uploaded item preview"
+                  className="max-h-56 mx-auto rounded-lg border-2 border-slate-950 object-contain"
+                />
+                <p className="text-xs font-black text-blue-800 underline">
+                  Tap photo to replace image
+                </p>
+              </div>
             ) : (
               <div className="text-center">
                 <div className="w-11 h-11 rounded-full bg-slate-950 text-white flex items-center justify-center mx-auto mb-2">
@@ -148,6 +188,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               </div>
             )}
             <input
+              ref={fileInputRef}
               type="file"
               accept="image/*"
               onChange={handleFileChange}
@@ -199,7 +240,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         </div>
       </section>
 
-      {report && <ForensicReportCard report={report} />}
+      {report && <ForensicReportCard report={report} onNewScan={handleNewScan} />}
     </div>
   );
 };
