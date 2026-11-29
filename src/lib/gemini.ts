@@ -38,8 +38,18 @@ async function compressImage(file: File): Promise<{ mimeType: string; data: stri
   });
 }
 
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 20000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function analyzeItemWithGemini(params: {
-  category: 'sneakers' | 'bags' | 'watches';
+  category: string;
   itemTitle: string;
   serialOrSku?: string;
   listingUrl?: string;
@@ -56,39 +66,46 @@ export async function analyzeItemWithGemini(params: {
     })
   );
 
-  const systemPrompt = `You are an expert luxury, sneaker, and watch authentication analyst for SpotTheRep.
+  const systemPrompt = `You are an expert luxury fashion, streetwear, sneaker, bag, and watch authentication analyst for SpotTheRep.
 Analyze the uploaded photos for counterfeit indicators.
 Category: ${params.category} | Item: ${params.itemTitle} | SKU/Serial: ${params.serialOrSku || 'None'}
-Evaluate stitching density, tag/heat-stamp typography, material grain, logo proportions, and hardware engraving.
+Evaluate stitching density, neck/care tag typography, crystal/print alignment, material grain, logo proportions, and hardware engraving.
 If photos are blurry or missing key angles, return "INCONCLUSIVE".
 Respond ONLY with valid JSON:
 {"verdict":"AUTHENTIC"|"REP"|"INCONCLUSIVE","confidence":85,"flags":["Observation 1","Observation 2","Observation 3"]}`;
 
-  const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-  const modelsToTry = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'];
+  const modelsToTry = [
+    'gemini-3.5-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-2.5-flash',
+    'gemini-3.1-flash-lite',
+  ];
   let lastError = 'Gemini API error';
 
   for (const model of modelsToTry) {
-    const path = [`/v1beta/models/${model}`, 'generateContent'].join(':');
-    const endpoint = `https://${host}${path}?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
 
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: systemPrompt }, ...imageParts] }],
-          generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
-        }),
-      });
+      const response = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: systemPrompt }, ...imageParts] }],
+            generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
+          }),
+        },
+        20000
+      );
 
       if (!response.ok) {
         lastError = await response.text();
         if ([404, 429, 500, 502, 503, 504].includes(response.status)) {
-          await new Promise((r) => setTimeout(r, 800));
+          await new Promise((r) => setTimeout(r, 500));
           continue;
         }
-        throw new Error(`Gemini API error: ${lastError}`);
+        throw new Error(`Gemini API error (${response.status}): ${lastError}`);
       }
 
       const json = await response.json();
@@ -108,5 +125,5 @@ Respond ONLY with valid JSON:
     }
   }
 
-  throw new Error(`AI servers are temporarily busy (${lastError.slice(0, 100)}). Please try again.`);
+  throw new Error(`AI servers are temporarily busy (${lastError.slice(0, 120)}). Please try again.`);
 }
