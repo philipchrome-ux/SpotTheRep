@@ -50,7 +50,7 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 2
 
 export async function analyzeItemWithGemini(params: {
   category: string;
-  itemTitle: string;
+  itemTitle?: string;
   serialOrSku?: string;
   listingUrl?: string;
   files: File[];
@@ -66,9 +66,13 @@ export async function analyzeItemWithGemini(params: {
     })
   );
 
+  const itemContext = params.itemTitle?.trim()
+    ? params.itemTitle.trim()
+    : 'Auto-detect brand and model directly from the uploaded photos';
+
   const systemPrompt = `You are an expert luxury fashion, streetwear, sneaker, bag, and watch authentication analyst for SpotTheRep.
 Analyze the uploaded photos for counterfeit indicators.
-Category: ${params.category} | Item: ${params.itemTitle} | SKU/Serial: ${params.serialOrSku || 'None'}
+Category: ${params.category} | Item: ${itemContext} | SKU/Serial: ${params.serialOrSku || 'None'}
 Evaluate stitching density, neck/care tag typography, crystal/print alignment, material grain, logo proportions, and hardware engraving.
 If photos are blurry or missing key angles, return "INCONCLUSIVE".
 Respond ONLY with valid JSON:
