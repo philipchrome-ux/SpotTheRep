@@ -56,19 +56,18 @@ function generateCaseId(): string {
   return `STR-2026-${num}`;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isTransientOverload(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    msg.includes("503") ||
-    msg.includes("429") ||
-    msg.toLowerCase().includes("high demand") ||
-    msg.toLowerCase().includes("overloaded") ||
-    msg.toLowerCase().includes("unavailable")
-  );
+async function runWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout>;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error("Request timed out. Switching to backup engine..."));
+    }, ms);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    clearTimeout(timeoutId!);
+  }
 }
 
 export async function analyzeItemAuthenticity(
@@ -89,6 +88,7 @@ export async function analyzeItemAuthenticity(
   }
 
   const genAI = new GoogleGenerativeAI(API_KEY);
+  const candidateModels = ["gemini-3.8-flash", "gemini-3.5-flash"];
 
   const prompt = `You are SpotTheRep, an expert luxury, watch, lighter, and streetwear forensic authentication AI serving the UK resale market.
 Analyze the submitted item ${itemHint ? `(User hint / listing title: "${itemHint}")` : ""} ${
@@ -102,7 +102,7 @@ Evaluate thoroughly:
 1. Logo typography, font weight, kerning, and emblem alignment.
 2. Inner wash/care tags, serial stamps, date codes, and hangtag attachment methods.
 3. Stitching density, seam symmetry, hardware engraving, and material weave/grain.
-4. UK retail price (RRP), UK secondhand market range (low–high GBP), 6-month trend points, 3 realistic UK sold comps, and value-for-money score (1-10).
+4. UK retail price (RRP), UK secondhand market range (low-high GBP), 6-month trend points, 3 realistic UK sold comps, and value-for-money score (1-10).
 5. Photo origin check (authentic seller photos vs stock/studio photos) and seller risk notes.
 
 Return strictly valid JSON matching the schema.`;
@@ -120,23 +120,13 @@ Return strictly valid JSON matching the schema.`;
     });
   }
 
-  const attempts: { model: string; delayMs: number }[] = [
-    { model: "gemini-3.8-flash", delayMs: 0 },
-    { model: "gemini-3.8-flash", delayMs: 1500 },
-    { model: "gemini-3.8-pro", delayMs: 2000 },
-  ];
-
   let rawText = "";
-  let lastError: unknown = null;
+  let lastError: any = null;
 
-  for (const attempt of attempts) {
+  for (const modelName of candidateModels) {
     try {
-      if (attempt.delayMs > 0) {
-        await sleep(attempt.delayMs);
-      }
-
       const model = genAI.getGenerativeModel({
-        model: attempt.model,
+        model: modelName,
         generationConfig: {
           responseMimeType: "application/json",
           responseSchema: {
@@ -283,26 +273,19 @@ Return strictly valid JSON matching the schema.`;
         },
       });
 
-      const result = await model.generateContent(parts);
+      const result = await runWithTimeout(model.generateContent(parts), 18000);
       rawText = result.response.text();
-      break;
-    } catch (err) {
+      if (rawText) break;
+    } catch (err: any) {
       lastError = err;
-      if (!isTransientOverload(err)) {
-        throw err;
-      }
     }
   }
 
   if (!rawText) {
-    if (isTransientOverload(lastError)) {
-      throw new Error(
-        "Google Gemini servers are experiencing a brief high-demand spike. Please tap Run AI Authenticity Check again in a few seconds."
-      );
-    }
-    throw lastError instanceof Error
-      ? lastError
-      : new Error("Forensic analysis failed.");
+    throw new Error(
+      lastError?.message ||
+        "AI engine is temporarily busy. Please tap Run AI Authenticity Check again."
+    );
   }
 
   const parsed = JSON.parse(rawText);
