@@ -1,154 +1,33 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   html {
-    -webkit-tap-highlight-color: transparent;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color: #0f172a;
+    background-color: #f1f5f9;
   }
+
   body {
-    @apply bg-ink-950 font-body text-slate-700 antialiased;
-    font-feature-settings: 'ss01' on;
-    overflow-x: hidden;
-  }
-  h1, h2, h3 {
-    @apply font-display tracking-tight;
+    color: #0f172a;
+    background-color: #f1f5f9;
   }
 }
 
-@layer components {
-  /* eBay-style card: white surface, light grey border, soft depth. */
-  .ror-card {
-    @apply rounded-[20px] border border-ink-700 bg-white shadow-card;
-    box-shadow:
-      0 1px 2px 0 rgba(15, 23, 42, 0.05),
-      0 8px 30px -12px rgba(15, 23, 42, 0.1);
-  }
-  /* Smooth tab/section transitions. */
-  .view-enter {
-    animation: view-enter 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-@layer utilities {
-  /* Holographic sheen for the security seal strip. */
-  .holo-seal {
-    background:
-      linear-gradient(120deg, rgba(54, 101, 243, 0.08), rgba(16, 185, 129, 0.06) 40%, rgba(148, 163, 184, 0.08) 70%, rgba(54, 101, 243, 0.08));
-    background-size: 220% 220%;
-    animation: holo-shift 7s ease-in-out infinite;
-  }
+/* Custom sleek horizontal scrollbar for filter pills */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-
-@keyframes holo-shift {
-  0%, 100% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-}
-
-@keyframes view-enter {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-/* === SAFE HIGH-CONTRAST FIX (Add to bottom of src/index.css) === */
-
-/* 1. Fix white-on-white text in header, tabs, and report cards */
-header span,
-main h1,
-main h2,
-main h3,
-main p,
-main li {
-  color: #0f172a;
-}
-
-/* 2. Keep white text on dark navy & blue surfaces */
-.bg-slate-900 *,
-.bg-slate-950 *,
-.bg-\[\#0f172a\] *,
-.bg-\[\#1e293b\] *,
-.bg-blue-600 *,
-.bg-blue-700 *,
-button[class*="bg-slate-9"] *,
-button[class*="bg-blue-"] * {
-  color: #ffffff !important;
-}
-
-/* 3. Fix "Share Report" white button text & border */
-button:has(svg) {
-  border-color: #0f172a;
-}
-
-/* 4. Fix Key Red Flags list readability */
-[class*="bg-red-50"] li,
-[class*="bg-rose-50"] li,
-[class*="bg-red-50"] p,
-[class*="bg-rose-50"] p {
-  color: #7f1d1d !important;
-  font-weight: 600;
-}
-
-/* 5. Fix Confidence Ring center text & Summary/Detailed tabs */
-svg + div,
-[role="tablist"] button {
-  color: #0f172a !important;
-  font-weight: 700;
-}
-/* === HIGH-CONTRAST FIX FOR LIGHT CARDS, CHIPS & ALERTS === */
-
-/* 1. Header brand & light-background labels */
-header span,
-header button:not([class*="bg-slate-9"]) {
-  color: #0f172a !important;
-}
-
-/* 2. Engine accordion header & light surfaces */
-button.w-full.flex.items-center.justify-between span,
-.bg-white > div > span,
-.bg-slate-50 * {
-  color: #0f172a !important;
-}
-
-/* 3. Keep white text inside dark navy Engine dropdown & dark badges */
-.bg-slate-900 *,
-.bg-slate-950 *,
-.bg-\[\#0f172a\] *,
-.bg-\[\#111827\] *,
-.bg-\[\#1e293b\] *,
-.bg-blue-600 *,
-.bg-blue-700 *,
-[class*="bg-slate-9"] {
-  color: #ffffff !important;
-}
-
-/* 4. Fix active Engine card (light blue-slate highlight) */
-.bg-blue-100 *,
-[class*="bg-blue-100"] * {
-  color: #0f172a !important;
-}
-
-/* 5. Fix preset chips (Jordan 4 Bred, Prada Polo, LV Neverfull) */
-button.rounded-full,
-button[class*="bg-slate-100"],
-button[class*="bg-gray-100"] {
-  background-color: #f1f5f9 !important;
-  color: #0f172a !important;
-  border: 1.5px solid #0f172a !important;
-  font-weight: 700 !important;
-}
-
-/* 6. Fix yellow/amber warning banner text */
-[class*="bg-amber-50"],
-[class*="bg-amber-50"] p,
-[class*="bg-amber-50"] span,
-[class*="bg-yellow-50"],
-[class*="bg-yellow-50"] p,
-[class*="bg-yellow-50"] span {
-  color: #78350f !important;
-  font-weight: 700 !important;
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
