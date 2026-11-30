@@ -8,6 +8,13 @@ export interface ForensicComponentCheck {
   notes: string;
 }
 
+export interface SoldCompItem {
+  title: string;
+  condition: string;
+  soldPriceGBP: number;
+  dateLabel: string;
+}
+
 export interface ForensicResult {
   caseId: string;
   identifiedItemName: string;
@@ -16,7 +23,15 @@ export interface ForensicResult {
   authenticityScore: number;
   summary: string;
   fairMarketValueGBP?: number;
+  rrpGBP?: number;
+  secondhandLowGBP?: number;
+  secondhandHighGBP?: number;
+  valueForMoneyScore?: number;
+  sixMonthTrend?: number[];
+  recentSoldComps?: SoldCompItem[];
   priceAnomalyWarning?: string;
+  stockPhotoStatus?: string;
+  sellerRiskNote?: string;
   passedChecks: string[];
   redFlags: string[];
   componentBreakdown: ForensicComponentCheck[];
@@ -94,23 +109,72 @@ export async function analyzeItemAuthenticity(
           },
           fairMarketValueGBP: {
             type: SchemaType.NUMBER,
+            description: "Estimated UK secondary market fair value in GBP (£).",
+          },
+          rrpGBP: {
+            type: SchemaType.NUMBER,
+            description: "Original retail price (RRP) in GBP (£).",
+          },
+          secondhandLowGBP: {
+            type: SchemaType.NUMBER,
+            description: "Typical UK secondhand market low price in GBP (£).",
+          },
+          secondhandHighGBP: {
+            type: SchemaType.NUMBER,
+            description: "Typical UK secondhand market high price in GBP (£).",
+          },
+          valueForMoneyScore: {
+            type: SchemaType.NUMBER,
             description:
-              "Estimated UK secondary market fair value in GBP (£).",
+              "Value-for-money score from 1 to 10 (low if overpriced or high counterfeit risk).",
+          },
+          sixMonthTrend: {
+            type: SchemaType.ARRAY,
+            items: { type: SchemaType.NUMBER },
+            description:
+              "6 monthly UK resale price points in GBP (£) over the past 6 months.",
+          },
+          recentSoldComps: {
+            type: SchemaType.ARRAY,
+            items: {
+              type: SchemaType.OBJECT,
+              properties: {
+                title: { type: SchemaType.STRING },
+                condition: { type: SchemaType.STRING },
+                soldPriceGBP: { type: SchemaType.NUMBER },
+                dateLabel: { type: SchemaType.STRING },
+              },
+              required: ["title", "condition", "soldPriceGBP", "dateLabel"],
+            },
+            description:
+              "3 realistic UK secondary market sold comparable listings in GBP.",
           },
           priceAnomalyWarning: {
             type: SchemaType.STRING,
             description:
               "Empty string if asking price aligns with UK market value, or a clear warning if suspiciously underpriced.",
           },
+          stockPhotoStatus: {
+            type: SchemaType.STRING,
+            description:
+              "Short note on whether photos appear to be original handheld seller photos vs studio/stock imagery.",
+          },
+          sellerRiskNote: {
+            type: SchemaType.STRING,
+            description:
+              "Short risk assessment of listing presentation, photo angles, and seller transparency.",
+          },
           passedChecks: {
             type: SchemaType.ARRAY,
             items: { type: SchemaType.STRING },
-            description: "List of visual or construction markers that look consistent with genuine items.",
+            description:
+              "List of visual or construction markers that look consistent with genuine items.",
           },
           redFlags: {
             type: SchemaType.ARRAY,
             items: { type: SchemaType.STRING },
-            description: "List of typography, stitching, tag, material, or pricing red flags.",
+            description:
+              "List of typography, stitching, tag, material, or pricing red flags.",
           },
           componentBreakdown: {
             type: SchemaType.ARRAY,
@@ -126,12 +190,14 @@ export async function analyzeItemAuthenticity(
               },
               required: ["component", "status", "notes"],
             },
+            description:
+              "4-5 component checks covering Logo & Typography, Stitching & Seams, Serial / Care Tag, Hardware & Materials, and Packaging.",
           },
           sellerQuestions: {
             type: SchemaType.ARRAY,
             items: { type: SchemaType.STRING },
             description:
-              "3 targeted verification questions or macro photo requests to send the seller.",
+              "3-4 targeted verification questions or macro photo requests to send the seller.",
           },
         },
         required: [
@@ -141,7 +207,15 @@ export async function analyzeItemAuthenticity(
           "authenticityScore",
           "summary",
           "fairMarketValueGBP",
+          "rrpGBP",
+          "secondhandLowGBP",
+          "secondhandHighGBP",
+          "valueForMoneyScore",
+          "sixMonthTrend",
+          "recentSoldComps",
           "priceAnomalyWarning",
+          "stockPhotoStatus",
+          "sellerRiskNote",
           "passedChecks",
           "redFlags",
           "componentBreakdown",
@@ -151,7 +225,7 @@ export async function analyzeItemAuthenticity(
     },
   });
 
-  const prompt = `You are SpotTheRep, an expert luxury and streetwear forensic authentication AI serving the UK resale market.
+  const prompt = `You are SpotTheRep, an expert luxury, watch, lighter, and streetwear forensic authentication AI serving the UK resale market.
 Analyze the submitted item ${itemHint ? `(User hint / listing title: "${itemHint}")` : ""} ${
     typeof askingPriceGBP === "number"
       ? `(Seller asking price: £${askingPriceGBP} GBP)`
@@ -159,11 +233,12 @@ Analyze the submitted item ${itemHint ? `(User hint / listing title: "${itemHint
   }.
 Audit mode: ${engineMode.toUpperCase()}.
 
-Evaluate:
+Evaluate thoroughly:
 1. Logo typography, font weight, kerning, and emblem alignment.
 2. Inner wash/care tags, serial stamps, date codes, and hangtag attachment methods.
 3. Stitching density, seam symmetry, hardware engraving, and material weave/grain.
-4. UK secondary market fair value in GBP (£) and whether the asking price triggers a counterfeit price anomaly alert.
+4. UK retail price (RRP), UK secondhand market range (low–high GBP), 6-month trend points, 3 realistic UK sold comps, and value-for-money score (1-10).
+5. Photo origin check (authentic seller photos vs stock/studio photos) and seller risk notes.
 
 Return strictly valid JSON matching the schema.`;
 
@@ -191,7 +266,25 @@ Return strictly valid JSON matching the schema.`;
     fairMarketValueGBP: parsed.fairMarketValueGBP
       ? Number(parsed.fairMarketValueGBP)
       : undefined,
+    rrpGBP: parsed.rrpGBP ? Number(parsed.rrpGBP) : undefined,
+    secondhandLowGBP: parsed.secondhandLowGBP
+      ? Number(parsed.secondhandLowGBP)
+      : undefined,
+    secondhandHighGBP: parsed.secondhandHighGBP
+      ? Number(parsed.secondhandHighGBP)
+      : undefined,
+    valueForMoneyScore: parsed.valueForMoneyScore
+      ? Number(parsed.valueForMoneyScore)
+      : undefined,
+    sixMonthTrend: Array.isArray(parsed.sixMonthTrend)
+      ? parsed.sixMonthTrend.map(Number)
+      : undefined,
+    recentSoldComps: Array.isArray(parsed.recentSoldComps)
+      ? parsed.recentSoldComps
+      : [],
     priceAnomalyWarning: parsed.priceAnomalyWarning?.trim() || undefined,
+    stockPhotoStatus: parsed.stockPhotoStatus?.trim() || undefined,
+    sellerRiskNote: parsed.sellerRiskNote?.trim() || undefined,
     passedChecks: Array.isArray(parsed.passedChecks) ? parsed.passedChecks : [],
     redFlags: Array.isArray(parsed.redFlags) ? parsed.redFlags : [],
     componentBreakdown: Array.isArray(parsed.componentBreakdown)
