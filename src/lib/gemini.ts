@@ -56,6 +56,8 @@ function generateCaseId(): string {
   return `STR-2026-${num}`;
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export async function analyzeItemAuthenticity(
   input: AnalyzeItemInput
 ): Promise<ForensicResult> {
@@ -74,155 +76,148 @@ export async function analyzeItemAuthenticity(
   }
 
   const genAI = new GoogleGenerativeAI(API_KEY);
-  const modelName = "gemini-3.8-flash";
 
-  const model = genAI.getGenerativeModel({
-    model: modelName,
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: SchemaType.OBJECT,
-        properties: {
-          identifiedItemName: {
-            type: SchemaType.STRING,
-            description:
-              "Specific brand, model, colorway, and category of the item.",
+  const responseSchema = {
+    type: SchemaType.OBJECT,
+    properties: {
+      identifiedItemName: {
+        type: SchemaType.STRING,
+        description:
+          "Specific brand, model, colorway, and category of the item.",
+      },
+      verdict: {
+        type: SchemaType.STRING,
+        enum: ["AUTHENTIC", "REPLICA", "INCONCLUSIVE"],
+      },
+      confidenceScore: {
+        type: SchemaType.NUMBER,
+        description: "Confidence percentage between 0 and 100.",
+      },
+      authenticityScore: {
+        type: SchemaType.NUMBER,
+        description:
+          "SpotTheRep Authenticity Index score between 0 and 1000 (below 450 = high replica risk, above 750 = verified low risk).",
+      },
+      summary: {
+        type: SchemaType.STRING,
+        description:
+          "Concise 2-3 sentence executive forensic assessment explaining the verdict.",
+      },
+      fairMarketValueGBP: {
+        type: SchemaType.NUMBER,
+        description: "Estimated UK secondary market fair value in GBP (£).",
+      },
+      rrpGBP: {
+        type: SchemaType.NUMBER,
+        description: "Original retail price (RRP) in GBP (£).",
+      },
+      secondhandLowGBP: {
+        type: SchemaType.NUMBER,
+        description: "Typical UK secondhand market low price in GBP (£).",
+      },
+      secondhandHighGBP: {
+        type: SchemaType.NUMBER,
+        description: "Typical UK secondhand market high price in GBP (£).",
+      },
+      valueForMoneyScore: {
+        type: SchemaType.NUMBER,
+        description:
+          "Value-for-money score from 1 to 10 (low if overpriced or high counterfeit risk).",
+      },
+      sixMonthTrend: {
+        type: SchemaType.ARRAY,
+        items: { type: SchemaType.NUMBER },
+        description:
+          "6 monthly UK resale price points in GBP (£) over the past 6 months.",
+      },
+      recentSoldComps: {
+        type: SchemaType.ARRAY,
+        items: {
+          type: SchemaType.OBJECT,
+          properties: {
+            title: { type: SchemaType.STRING },
+            condition: { type: SchemaType.STRING },
+            soldPriceGBP: { type: SchemaType.NUMBER },
+            dateLabel: { type: SchemaType.STRING },
           },
-          verdict: {
-            type: SchemaType.STRING,
-            enum: ["AUTHENTIC", "REPLICA", "INCONCLUSIVE"],
-          },
-          confidenceScore: {
-            type: SchemaType.NUMBER,
-            description: "Confidence percentage between 0 and 100.",
-          },
-          authenticityScore: {
-            type: SchemaType.NUMBER,
-            description:
-              "SpotTheRep Authenticity Index score between 0 and 1000 (below 450 = high replica risk, above 750 = verified low risk).",
-          },
-          summary: {
-            type: SchemaType.STRING,
-            description:
-              "Concise 2-3 sentence executive forensic assessment explaining the verdict.",
-          },
-          fairMarketValueGBP: {
-            type: SchemaType.NUMBER,
-            description: "Estimated UK secondary market fair value in GBP (£).",
-          },
-          rrpGBP: {
-            type: SchemaType.NUMBER,
-            description: "Original retail price (RRP) in GBP (£).",
-          },
-          secondhandLowGBP: {
-            type: SchemaType.NUMBER,
-            description: "Typical UK secondhand market low price in GBP (£).",
-          },
-          secondhandHighGBP: {
-            type: SchemaType.NUMBER,
-            description: "Typical UK secondhand market high price in GBP (£).",
-          },
-          valueForMoneyScore: {
-            type: SchemaType.NUMBER,
-            description:
-              "Value-for-money score from 1 to 10 (low if overpriced or high counterfeit risk).",
-          },
-          sixMonthTrend: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.NUMBER },
-            description:
-              "6 monthly UK resale price points in GBP (£) over the past 6 months.",
-          },
-          recentSoldComps: {
-            type: SchemaType.ARRAY,
-            items: {
-              type: SchemaType.OBJECT,
-              properties: {
-                title: { type: SchemaType.STRING },
-                condition: { type: SchemaType.STRING },
-                soldPriceGBP: { type: SchemaType.NUMBER },
-                dateLabel: { type: SchemaType.STRING },
-              },
-              required: ["title", "condition", "soldPriceGBP", "dateLabel"],
-            },
-            description:
-              "3 realistic UK secondary market sold comparable listings in GBP.",
-          },
-          priceAnomalyWarning: {
-            type: SchemaType.STRING,
-            description:
-              "Empty string if asking price aligns with UK market value, or a clear warning if suspiciously underpriced.",
-          },
-          stockPhotoStatus: {
-            type: SchemaType.STRING,
-            description:
-              "Short note on whether photos appear to be original handheld seller photos vs studio/stock imagery.",
-          },
-          sellerRiskNote: {
-            type: SchemaType.STRING,
-            description:
-              "Short risk assessment of listing presentation, photo angles, and seller transparency.",
-          },
-          passedChecks: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.STRING },
-            description:
-              "List of visual or construction markers that look consistent with genuine items.",
-          },
-          redFlags: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.STRING },
-            description:
-              "List of typography, stitching, tag, material, or pricing red flags.",
-          },
-          componentBreakdown: {
-            type: SchemaType.ARRAY,
-            items: {
-              type: SchemaType.OBJECT,
-              properties: {
-                component: { type: SchemaType.STRING },
-                status: {
-                  type: SchemaType.STRING,
-                  enum: ["Pass", "Warning", "Fail"],
-                },
-                notes: { type: SchemaType.STRING },
-              },
-              required: ["component", "status", "notes"],
-            },
-            description:
-              "4-5 component checks covering Logo & Typography, Stitching & Seams, Serial / Care Tag, Hardware & Materials, and Packaging.",
-          },
-          sellerQuestions: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.STRING },
-            description:
-              "3-4 targeted verification questions or macro photo requests to send the seller.",
-          },
+          required: ["title", "condition", "soldPriceGBP", "dateLabel"],
         },
-        required: [
-          "identifiedItemName",
-          "verdict",
-          "confidenceScore",
-          "authenticityScore",
-          "summary",
-          "fairMarketValueGBP",
-          "rrpGBP",
-          "secondhandLowGBP",
-          "secondhandHighGBP",
-          "valueForMoneyScore",
-          "sixMonthTrend",
-          "recentSoldComps",
-          "priceAnomalyWarning",
-          "stockPhotoStatus",
-          "sellerRiskNote",
-          "passedChecks",
-          "redFlags",
-          "componentBreakdown",
-          "sellerQuestions",
-        ],
+        description:
+          "3 realistic UK secondary market sold comparable listings in GBP.",
+      },
+      priceAnomalyWarning: {
+        type: SchemaType.STRING,
+        description:
+          "Empty string if asking price aligns with UK market value, or a clear warning if suspiciously underpriced.",
+      },
+      stockPhotoStatus: {
+        type: SchemaType.STRING,
+        description:
+          "Short note on whether photos appear to be original handheld seller photos vs studio/stock imagery.",
+      },
+      sellerRiskNote: {
+        type: SchemaType.STRING,
+        description:
+          "Short risk assessment of listing presentation, photo angles, and seller transparency.",
+      },
+      passedChecks: {
+        type: SchemaType.ARRAY,
+        items: { type: SchemaType.STRING },
+        description:
+          "List of visual or construction markers that look consistent with genuine items.",
+      },
+      redFlags: {
+        type: SchemaType.ARRAY,
+        items: { type: SchemaType.STRING },
+        description:
+          "List of typography, stitching, tag, material, or pricing red flags.",
+      },
+      componentBreakdown: {
+        type: SchemaType.ARRAY,
+        items: {
+          type: SchemaType.OBJECT,
+          properties: {
+            component: { type: SchemaType.STRING },
+            status: {
+              type: SchemaType.STRING,
+              enum: ["Pass", "Warning", "Fail"],
+            },
+            notes: { type: SchemaType.STRING },
+          },
+          required: ["component", "status", "notes"],
+        },
+        description:
+          "4-5 component checks covering Logo & Typography, Stitching & Seams, Serial / Care Tag, Hardware & Materials, and Packaging.",
+      },
+      sellerQuestions: {
+        type: SchemaType.ARRAY,
+        items: { type: SchemaType.STRING },
+        description:
+          "3-4 targeted verification questions or macro photo requests to send the seller.",
       },
     },
-  });
+    required: [
+      "identifiedItemName",
+      "verdict",
+      "confidenceScore",
+      "authenticityScore",
+      "summary",
+      "fairMarketValueGBP",
+      "rrpGBP",
+      "secondhandLowGBP",
+      "secondhandHighGBP",
+      "valueForMoneyScore",
+      "sixMonthTrend",
+      "recentSoldComps",
+      "priceAnomalyWarning",
+      "stockPhotoStatus",
+      "sellerRiskNote",
+      "passedChecks",
+      "redFlags",
+      "componentBreakdown",
+      "sellerQuestions",
+    ],
+  };
 
   const prompt = `You are SpotTheRep, an expert luxury, watch, lighter, and streetwear forensic authentication AI serving the UK resale market.
 Analyze the submitted item ${itemHint ? `(User hint / listing title: "${itemHint}")` : ""} ${
@@ -251,8 +246,37 @@ Return strictly valid JSON matching the schema.`;
     });
   }
 
-  const result = await model.generateContent(parts);
-  const rawText = result.response.text();
+  const candidateModels = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite"];
+  let rawText = "";
+  let lastError: any = null;
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: candidateModels[i],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema,
+        },
+      });
+      const result = await model.generateContent(parts);
+      rawText = result.response.text();
+      if (rawText) break;
+    } catch (err: any) {
+      lastError = err;
+      const msg = String(err?.message || "");
+      const isTransient = msg.includes("503") || msg.includes("429") || msg.includes("high demand");
+      if (!isTransient || i === candidateModels.length - 1) {
+        throw err;
+      }
+      await sleep(1200 * (i + 1));
+    }
+  }
+
+  if (!rawText && lastError) {
+    throw lastError;
+  }
+
   const parsed = JSON.parse(rawText);
 
   return {
