@@ -74,8 +74,7 @@ export async function analyzeItemAuthenticity(
   }
 
   const genAI = new GoogleGenerativeAI(API_KEY);
-  const modelName =
-    engineMode === "flash" ? "gemini-2.5-flash" : "gemini-2.5-pro";
+  const modelName = "gemini-3.8-flash";
 
   const model = genAI.getGenerativeModel({
     model: modelName,
