@@ -19,13 +19,13 @@ import {
 import QRCode from "qrcode";
 import { ScannerTab } from "./components/ScannerTab";
 import { ForensicReportCard } from "./components/ForensicReportCard";
-import { ForensicResult } from "./lib/gemini";
+import { ForensicResult, formatMoney } from "./lib/gemini";
 
 type ActiveTab = "scanner" | "sites" | "vault" | "studio";
 
 const VERIFIED_MARKETPLACES = [
   {
-    name: "eBay UK Authenticity Guarantee",
+    name: "eBay Authenticity Guarantee (UK / US / DE / AU / CA)",
     category: "Sneakers, Watches, Handbags, Jewellery",
     protection:
       "Free physical inspection by independent authenticators + eBay Money Back Guarantee",
@@ -39,18 +39,18 @@ const VERIFIED_MARKETPLACES = [
     url: "https://www.vestiairecollective.com/",
   },
   {
-    name: "StockX UK",
+    name: "StockX",
     category: "Sneakers, Streetwear, Collectibles",
     protection:
       "Multi-stage deadstock & authenticity verification prior to payout",
     url: "https://stockx.com/",
   },
   {
-    name: "Chrono24 UK",
+    name: "Chrono24",
     category: "Luxury Watches",
     protection:
       "Escrow payment protection + Certified Authenticity option",
-    url: "https://www.chrono24.co.uk/",
+    url: "https://www.chrono24.com/",
   },
 ];
 
@@ -73,7 +73,9 @@ export function App() {
   const [studioQrDataUrl, setStudioQrDataUrl] = useState<string | null>(null);
   const [studioGenerated, setStudioGenerated] = useState(false);
 
-  const hasApiKey = Boolean(import.meta.env.VITE_GEMINI_API_KEY);
+  const hasApiKey = Boolean(
+    import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.VITE_GOOGLE_API_KEY
+  );
 
   useEffect(() => {
     try {
@@ -188,13 +190,13 @@ export function App() {
           <>
             <div className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[4px_4px_0px_#0f172a] text-center space-y-1.5">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-black uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5" /> UK Forensic Authentication Engine
+                <Sparkles className="w-3.5 h-3.5" /> Global Forensic Authentication Engine
               </div>
               <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-950">
                 SpotThe<span className="text-blue-700">Rep</span>
               </h1>
               <p className="text-xs sm:text-sm font-bold text-slate-800 max-w-md mx-auto">
-                Search eBay UK, upload listing photos, and get an AI-powered forensic authenticity report before you bid.
+                Search global eBay marketplaces, batch-audit listings, and upload photos for an AI forensic report before you bid.
               </p>
             </div>
 
@@ -209,10 +211,10 @@ export function App() {
           <section className="space-y-4">
             <div className="bg-white border-2 border-slate-950 rounded-2xl p-5 shadow-[4px_4px_0px_#0f172a]">
               <h2 className="text-base font-black uppercase tracking-wider text-slate-950">
-                VERIFIED UK MARKETPLACES
+                GLOBAL VERIFIED MARKETPLACES
               </h2>
               <p className="text-xs font-bold text-slate-800 mt-1">
-                Trusted platforms offering physical authentication and buyer escrow protection.
+                Trusted international platforms offering physical authentication and buyer escrow protection.
               </p>
             </div>
 
@@ -235,7 +237,8 @@ export function App() {
                       href={site.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-black flex items-center gap-1 shrink-0 border-2 border-slate-950"
+                      style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
+                      className="px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 shrink-0 border-2 border-slate-950"
                     >
                       Visit <ExternalLink className="w-3 h-3" />
                     </a>
@@ -267,6 +270,7 @@ export function App() {
                 </div>
                 <ForensicReportCard
                   report={selectedVaultReport}
+                  currencyCode={selectedVaultReport.currency}
                   onReset={() => {
                     setSelectedVaultReport(null);
                     setActiveTab("scanner");
@@ -295,12 +299,13 @@ export function App() {
                       No saved scans in your vault yet
                     </p>
                     <p className="text-xs font-bold text-slate-700">
-                      Run an AI authenticity scan to generate a downloadable report and case seal.
+                      Run an AI authenticity scan or Batch Audit to save reports and case seals here.
                     </p>
                     <button
                       type="button"
                       onClick={() => setActiveTab("scanner")}
-                      className="px-5 py-2.5 rounded-xl bg-blue-700 text-white text-xs font-black border-2 border-slate-950 cursor-pointer"
+                      style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
+                      className="px-5 py-2.5 rounded-xl text-xs font-black border-2 border-slate-950 cursor-pointer"
                     >
                       Start New Upload &amp; Scan
                     </button>
@@ -310,6 +315,13 @@ export function App() {
                     {vaultItems.map((item, idx) => {
                       const isRep = item.verdict === "REPLICA";
                       const isAuth = item.verdict === "AUTHENTIC";
+                      const itemCurrency = item.currency || "GBP";
+                      const fmvAmount =
+                        typeof item.fairMarketValueLocal === "number"
+                          ? item.fairMarketValueLocal
+                          : item.fairMarketValueGBP;
+                      const formattedFmv = formatMoney(fmvAmount, itemCurrency);
+
                       return (
                         <div
                           key={item.caseId || idx}
@@ -320,22 +332,32 @@ export function App() {
                             onClick={() => setSelectedVaultReport(item)}
                             className="flex-1 text-left cursor-pointer min-w-0"
                           >
-                            <span
-                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border border-slate-950 ${
-                                isRep
-                                  ? "bg-rose-200 text-slate-950"
-                                  : isAuth
-                                  ? "bg-emerald-200 text-slate-950"
-                                  : "bg-amber-200 text-slate-950"
-                              }`}
-                            >
-                              {item.verdict} • {item.confidenceScore}%
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border border-slate-950 ${
+                                  isRep
+                                    ? "bg-rose-200 text-slate-950"
+                                    : isAuth
+                                    ? "bg-emerald-200 text-slate-950"
+                                    : "bg-amber-200 text-slate-950"
+                                }`}
+                              >
+                                {item.verdict} • {item.confidenceScore}%
+                              </span>
+                              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-blue-100 border border-slate-950 text-slate-950">
+                                Index {item.authenticityScore}/1000
+                              </span>
+                              {formattedFmv && (
+                                <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-100 border border-slate-950 text-slate-950">
+                                  FMV {formattedFmv}
+                                </span>
+                              )}
+                            </div>
                             <h3 className="text-sm font-black text-slate-950 mt-1.5 truncate">
                               {item.identifiedItemName}
                             </h3>
                             <p className="text-xs font-bold text-slate-700">
-                              Case #{item.caseId} • Tap to view full report
+                              Case #{item.caseId} • {itemCurrency} • Tap to view full report
                             </p>
                           </button>
 
@@ -344,7 +366,8 @@ export function App() {
                               type="button"
                               onClick={() => setSelectedVaultReport(item)}
                               aria-label="Open report"
-                              className="p-2 rounded-xl bg-blue-700 text-white border-2 border-slate-950 cursor-pointer"
+                              style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
+                              className="p-2 rounded-xl border-2 border-slate-950 cursor-pointer"
                             >
                               <Eye className="w-4 h-4" />
                             </button>
@@ -376,7 +399,7 @@ export function App() {
               </h2>
             </div>
             <p className="text-xs font-bold text-slate-800">
-              Selling an authentic item? Generate a scannable SpotTheRep QR certificate PNG to attach as the final photo of your eBay or Vinted listing.
+              Selling an authentic item? Generate a scannable SpotTheRep QR certificate PNG to attach as the final photo of your eBay, Vinted, or Grailed listing.
             </p>
 
             <form onSubmit={handleGenerateSellerSeal} className="space-y-3">
@@ -384,12 +407,13 @@ export function App() {
                 type="text"
                 value={studioItemName}
                 onChange={(e) => setStudioItemName(e.target.value)}
-                placeholder="Enter exact item title (e.g. Nike Air Jordan 1 Chicago UK 9)"
+                placeholder="Enter exact item title (e.g. Nike Air Jordan 1 Chicago UK 9 / US 10)"
                 className="w-full px-4 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
               />
               <button
                 type="submit"
-                className="w-full py-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-black text-xs uppercase tracking-wider border-2 border-slate-950 shadow-[2px_2px_0px_#0f172a] cursor-pointer"
+                style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
+                className="w-full py-3.5 rounded-xl font-black text-xs uppercase tracking-wider border-2 border-slate-950 shadow-[2px_2px_0px_#0f172a] cursor-pointer"
               >
                 Generate Scannable Seller QR Certificate
               </button>
@@ -421,7 +445,8 @@ export function App() {
                   <button
                     type="button"
                     onClick={handleDownloadQrPng}
-                    className="w-full py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-black flex items-center justify-center gap-2 border-2 border-slate-950 cursor-pointer"
+                    style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
+                    className="w-full py-3 rounded-xl text-xs font-black flex items-center justify-center gap-2 border-2 border-slate-950 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     Download QR Certificate (PNG)
@@ -451,10 +476,12 @@ export function App() {
                   setSelectedVaultReport(null);
                   setActiveTab(tab.id as ActiveTab);
                 }}
+                style={{
+                  backgroundColor: active ? "#1d4ed8" : "#ffffff",
+                  color: active ? "#ffffff" : "#090d16",
+                }}
                 className={`py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-black transition-colors cursor-pointer ${
-                  active
-                    ? "bg-blue-700 text-white border-2 border-slate-950"
-                    : "bg-white text-slate-950 hover:bg-slate-100"
+                  active ? "border-2 border-slate-950" : "hover:bg-slate-100"
                 }`}
               >
                 <Icon className="w-4 h-4 stroke-[2.5]" />
