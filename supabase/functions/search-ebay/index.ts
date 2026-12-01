@@ -1,13 +1,77 @@
 // eBay search: official Browse API when EBAY_CLIENT_ID is set, otherwise a
-// realistic UK catalog fallback so the grid works immediately.
+// realistic multi-region catalog fallback so the grid works immediately.
 const EBAY_OAUTH_URL = 'https://api.ebay.com/identity/v1/oauth2/token';
 const EBAY_SEARCH_URL = 'https://api.ebay.com/buy/browse/v1/item_summary/search';
-const EBAY_ITEM_URL = 'https://api.ebay.com/buy/browse/v1/item/';
 const EBAY_SCOPE = 'https://api.ebay.com/oauth/api_scope';
-const MAX_IMAGES = 10;
 
 const DEMO_IMAGE_BASE =
   'https://nnsmhenyupwvntmppgbz.supabase.co/storage/v1/object/public/scan-screenshots';
+
+type SupportedMarketplace = 'EBAY_GB' | 'EBAY_US' | 'EBAY_DE' | 'EBAY_AU' | 'EBAY_CA';
+type SupportedCurrency = 'GBP' | 'USD' | 'EUR' | 'AUD' | 'CAD';
+
+interface RegionMeta {
+  marketplace: SupportedMarketplace;
+  currency: SupportedCurrency;
+  domain: string;
+  mkrid: string;
+  siteid: string;
+  rateFromGBP: number;
+}
+
+const REGION_CONFIG: Record<SupportedMarketplace, RegionMeta> = {
+  EBAY_GB: {
+    marketplace: 'EBAY_GB',
+    currency: 'GBP',
+    domain: 'www.ebay.co.uk',
+    mkrid: '710-53481-19255-0',
+    siteid: '3',
+    rateFromGBP: 1.0,
+  },
+  EBAY_US: {
+    marketplace: 'EBAY_US',
+    currency: 'USD',
+    domain: 'www.ebay.com',
+    mkrid: '711-53200-19255-0',
+    siteid: '0',
+    rateFromGBP: 1.29,
+  },
+  EBAY_DE: {
+    marketplace: 'EBAY_DE',
+    currency: 'EUR',
+    domain: 'www.ebay.de',
+    mkrid: '707-53477-19255-0',
+    siteid: '77',
+    rateFromGBP: 1.18,
+  },
+  EBAY_AU: {
+    marketplace: 'EBAY_AU',
+    currency: 'AUD',
+    domain: 'www.ebay.com.au',
+    mkrid: '705-53470-19255-0',
+    siteid: '15',
+    rateFromGBP: 1.96,
+  },
+  EBAY_CA: {
+    marketplace: 'EBAY_CA',
+    currency: 'CAD',
+    domain: 'www.ebay.ca',
+    mkrid: '706-53473-19255-0',
+    siteid: '2',
+    rateFromGBP: 1.78,
+  },
+};
+
+function marketplaceFor(raw: string): SupportedMarketplace {
+  const upper = (raw || '').toUpperCase().trim();
+  if (upper.includes('US')) return 'EBAY_US';
+  if (upper.includes('DE') || upper.includes('EU') || upper.includes('FR') || upper.includes('IT') || upper.includes('ES')) {
+    return 'EBAY_DE';
+  }
+  if (upper.includes('AU')) return 'EBAY_AU';
+  if (upper.includes('CA')) return 'EBAY_CA';
+  return 'EBAY_GB';
+}
 
 function enduserCtxHeader(): string | null {
   const campaignId = Deno.env.get('EBAY_EPN_CAMPAIGN_ID');
@@ -16,16 +80,15 @@ function enduserCtxHeader(): string | null {
   return `affiliateCampaignId=${campaignId},affiliateReferenceId=${customId}`;
 }
 
-function epnWrappedUrl(baseUrl: string, marketplace: 'EBAY_GB' | 'EBAY_US'): string | null {
+function epnWrappedUrl(baseUrl: string, marketplace: SupportedMarketplace): string | null {
   const campaignId = Deno.env.get('EBAY_EPN_CAMPAIGN_ID');
   if (!campaignId) return null;
   const customId = Deno.env.get('EBAY_EPN_CUSTOM_ID') ?? 'spottherep';
-  const mkrid = marketplace === 'EBAY_GB' ? '710-53481-19255-0' : '711-53200-19255-0';
-  const siteid = marketplace === 'EBAY_GB' ? '3' : '0';
+  const meta = REGION_CONFIG[marketplace];
   const params = new URLSearchParams({
     mkcid: '1',
-    mkrid,
-    siteid,
+    mkrid: meta.mkrid,
+    siteid: meta.siteid,
     campid: campaignId,
     customid: customId,
     toolid: '10001',
@@ -37,7 +100,7 @@ function epnWrappedUrl(baseUrl: string, marketplace: 'EBAY_GB' | 'EBAY_US'): str
 function affiliateOrWrapped(
   apiUrl: string | null | undefined,
   fallbackUrl: string,
-  marketplace: 'EBAY_GB' | 'EBAY_US'
+  marketplace: SupportedMarketplace
 ): string {
   if (apiUrl) return apiUrl;
   return epnWrappedUrl(fallbackUrl, marketplace) || fallbackUrl;
@@ -48,10 +111,6 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey',
 };
-
-function marketplaceFor(raw: string): 'EBAY_GB' | 'EBAY_US' {
-  return /US/i.test(raw) ? 'EBAY_US' : 'EBAY_GB';
-}
 
 async function getAccessToken(clientId: string, clientSecret: string): Promise<string> {
   const credentials = btoa(`${clientId.trim()}:${clientSecret.trim()}`);
@@ -85,7 +144,7 @@ interface BrowseSummary {
 
 async function ebaySearch(
   query: string,
-  marketplace: 'EBAY_GB' | 'EBAY_US',
+  marketplace: SupportedMarketplace,
   limit: number,
   sort?: string,
   condition?: string
@@ -93,10 +152,11 @@ async function ebaySearch(
   const clientId = Deno.env.get('EBAY_CLIENT_ID')!;
   const clientSecret = Deno.env.get('EBAY_CLIENT_SECRET')!;
   const token = await getAccessToken(clientId, clientSecret);
+  const meta = REGION_CONFIG[marketplace];
 
   const params = new URLSearchParams({
     q: query,
-    limit: String(Math.min(20, Math.max(1, limit || 10))),
+    limit: String(Math.min(20, Math.max(1, limit || 12))),
   });
 
   if (sort === 'price' || sort === '-price' || sort === 'newlyListed') {
@@ -124,14 +184,17 @@ async function ebaySearch(
   const summaries = data.itemSummaries ?? [];
 
   const items = summaries.map((item) => {
-    const itemWebUrl = item.itemWebUrl ?? `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(item.title ?? query)}`;
+    const itemWebUrl =
+      item.itemWebUrl ??
+      `https://${meta.domain}/sch/i.html?_nkw=${encodeURIComponent(item.title ?? query)}`;
     const finalUrl = affiliateOrWrapped(item.itemAffiliateWebUrl, itemWebUrl, marketplace);
     return {
       id: item.itemId ?? '',
       itemId: item.itemId ?? '',
       title: item.title ?? '',
       price: item.price?.value ? Number(item.price.value) : 0,
-      currency: item.price?.currency ?? 'GBP',
+      currency: item.price?.currency ?? meta.currency,
+      marketplace,
       condition: item.condition ?? 'Pre-owned',
       image: item.image?.imageUrl ?? null,
       imageUrl: item.image?.imageUrl ?? null,
@@ -144,6 +207,8 @@ async function ebaySearch(
   return {
     provider: 'ebay',
     demo: false,
+    marketplace,
+    currency: meta.currency,
     items,
     results: items.map((i) => ({
       itemId: i.itemId,
@@ -161,7 +226,7 @@ async function ebaySearch(
 interface MockItem {
   id: string;
   title: string;
-  price: number;
+  priceGBP: number;
   condition: string;
   image: string;
   category: string;
@@ -171,8 +236,8 @@ interface MockItem {
 const MOCK_CATALOG: MockItem[] = [
   {
     id: '195612384702',
-    title: 'Nike Air Jordan 1 Retro High OG - Chicago Red/White - UK 9 - Deadstock',
-    price: 325.0,
+    title: 'Nike Air Jordan 1 Retro High OG - Chicago Red/White - UK 9 / US 10 - Deadstock',
+    priceGBP: 325.0,
     condition: 'New with box',
     image: `${DEMO_IMAGE_BASE}/mock-sneaker-1.jpg`,
     category: 'sneakers',
@@ -180,8 +245,8 @@ const MOCK_CATALOG: MockItem[] = [
   },
   {
     id: '196724519038',
-    title: 'Nike Dunk Low Retro Panda Black White - UK 8.5 - Brand New In Box',
-    price: 105.0,
+    title: 'Nike Dunk Low Retro Panda Black White - UK 8.5 / US 9.5 - Brand New In Box',
+    priceGBP: 105.0,
     condition: 'New with box',
     image: `${DEMO_IMAGE_BASE}/mock-sneaker-2.jpg`,
     category: 'sneakers',
@@ -190,7 +255,7 @@ const MOCK_CATALOG: MockItem[] = [
   {
     id: '194831256704',
     title: 'Louis Vuitton Neverfull MM Monogram Canvas Tote - Excellent + Dust Bag',
-    price: 1145.0,
+    priceGBP: 1145.0,
     condition: 'Pre-owned | Excellent',
     image: `${DEMO_IMAGE_BASE}/mock-bag-1.jpg`,
     category: 'bags',
@@ -199,7 +264,7 @@ const MOCK_CATALOG: MockItem[] = [
   {
     id: '195204918476',
     title: 'Prada Re-Edition 2005 Re-Nylon Shoulder Bag - Black - Authenticity Card',
-    price: 980.0,
+    priceGBP: 980.0,
     condition: 'Pre-owned | Very Good',
     image: `${DEMO_IMAGE_BASE}/mock-bag-2.jpg`,
     category: 'bags',
@@ -208,7 +273,7 @@ const MOCK_CATALOG: MockItem[] = [
   {
     id: '197530921847',
     title: 'Supreme Box Logo Hooded Sweatshirt FW23 Black - Size M - With Receipt',
-    price: 248.0,
+    priceGBP: 248.0,
     condition: 'New without tags',
     image: `${DEMO_IMAGE_BASE}/mock-streetwear-1.jpg`,
     category: 'streetwear',
@@ -217,7 +282,7 @@ const MOCK_CATALOG: MockItem[] = [
   {
     id: '196614072539',
     title: 'Stone Island Ghost Piece Overshirt - Navy - Large - Compass Badge CLG',
-    price: 176.5,
+    priceGBP: 176.5,
     condition: 'Pre-owned | Very Good',
     image: `${DEMO_IMAGE_BASE}/mock-streetwear-2.jpg`,
     category: 'streetwear',
@@ -226,7 +291,7 @@ const MOCK_CATALOG: MockItem[] = [
   {
     id: '198307564121',
     title: 'Rolex Submariner Date 116610LN Stainless Steel Black Dial - Box & Papers',
-    price: 9450.0,
+    priceGBP: 9450.0,
     condition: 'Pre-owned | Excellent',
     image: `${DEMO_IMAGE_BASE}/mock-watch-1.jpg`,
     category: 'watches',
@@ -235,7 +300,7 @@ const MOCK_CATALOG: MockItem[] = [
   {
     id: '197902134658',
     title: 'Omega Seamaster Diver 300M Co-Axial 41mm - Blue Wave Dial - Full Set',
-    price: 3250.0,
+    priceGBP: 3250.0,
     condition: 'Pre-owned | Very Good',
     image: `${DEMO_IMAGE_BASE}/mock-watch-2.jpg`,
     category: 'watches',
@@ -245,11 +310,12 @@ const MOCK_CATALOG: MockItem[] = [
 
 function mockSearchResult(
   query: string,
-  marketplace: 'EBAY_GB' | 'EBAY_US',
+  marketplace: SupportedMarketplace,
   sort?: string,
   condition?: string,
   warningNote?: string
 ) {
+  const meta = REGION_CONFIG[marketplace];
   const q = query.trim().toLowerCase();
   let list = [...MOCK_CATALOG];
 
@@ -269,20 +335,22 @@ function mockSearchResult(
   }
 
   if (sort === 'price') {
-    list.sort((a, b) => a.price - b.price);
+    list.sort((a, b) => a.priceGBP - b.priceGBP);
   } else if (sort === '-price') {
-    list.sort((a, b) => b.price - a.price);
+    list.sort((a, b) => b.priceGBP - a.priceGBP);
   }
 
   const items = list.map((item) => {
-    const baseUrl = `https://www.ebay.co.uk/itm/${item.id}`;
+    const convertedPrice = Math.round(item.priceGBP * meta.rateFromGBP * 100) / 100;
+    const baseUrl = `https://${meta.domain}/itm/${item.id}`;
     const url = affiliateOrWrapped(null, baseUrl, marketplace);
     return {
       id: item.id,
       itemId: item.id,
       title: item.title,
-      price: item.price,
-      currency: 'GBP',
+      price: convertedPrice,
+      currency: meta.currency,
+      marketplace,
       condition: item.condition,
       image: item.image,
       imageUrl: item.image,
@@ -295,12 +363,14 @@ function mockSearchResult(
   return {
     provider: 'demo',
     demo: true,
+    marketplace,
+    currency: meta.currency,
     warning: warningNote || null,
     items,
     results: items.map((i) => ({
       itemId: i.itemId,
       title: i.title,
-      price: { value: i.price.toFixed(2), currency: 'GBP' },
+      price: { value: i.price.toFixed(2), currency: i.currency },
       condition: i.condition,
       imageUrl: i.imageUrl,
       itemWebUrl: i.itemWebUrl,
@@ -331,7 +401,13 @@ Deno.serve(async (req: Request) => {
 
     if (!query) {
       return new Response(
-        JSON.stringify({ items: [], results: [], error: 'Missing search query.' }),
+        JSON.stringify({
+          items: [],
+          results: [],
+          marketplace,
+          currency: REGION_CONFIG[marketplace].currency,
+          error: 'Missing search query.',
+        }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -344,7 +420,7 @@ Deno.serve(async (req: Request) => {
         const result = await ebaySearch(
           query,
           marketplace,
-          body.limit ?? 10,
+          body.limit ?? 12,
           body.sort,
           body.condition
         );
