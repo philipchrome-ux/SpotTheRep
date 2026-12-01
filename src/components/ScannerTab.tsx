@@ -99,7 +99,7 @@ const CURRENCY_CONFIGS: Record<SupportedCurrency, CurrencyConfig> = {
   },
 };
 
-const SUPPORTED_CURRENCIES_LIST: CurrencyConfig[] = Object.values(CURRENCY_CONFIGS);
+const SUPPORTED_CURRENCY_LIST: CurrencyConfig[] = Object.values(CURRENCY_CONFIGS);
 
 function formatMoney(
   amount: number | undefined | null,
@@ -113,6 +113,12 @@ function formatMoney(
     maximumFractionDigits: decimals,
   });
   return `${cfg.symbol}${formatted}`;
+}
+
+function convertToGBP(amountLocal: number, sourceCurrency: SupportedCurrency = "GBP"): number {
+  const cfg = CURRENCY_CONFIGS[sourceCurrency] || CURRENCY_CONFIGS.GBP;
+  if (!cfg.rateFromGBP) return amountLocal;
+  return Math.round((amountLocal / cfg.rateFromGBP) * 100) / 100;
 }
 
 interface EbayListingItem {
@@ -129,6 +135,12 @@ interface EbayListingItem {
     feedbackScore?: string;
   } | null;
   estimatedScore?: number;
+}
+
+interface BatchProgressState {
+  currentIndex: number;
+  total: number;
+  currentTitle: string;
 }
 
 const SCAN_LEVELS: { id: ScanLevel; title: string; time: string; desc: string }[] = [
@@ -216,13 +228,12 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   onDecrementScan,
 }) => {
   const [currency, setCurrency] = useState<SupportedCurrency>("GBP");
-  const currencyCfg = CURRENCY_CONFIGS[currency] || CURRENCY_CONFIGS.GBP;
+  const currencyCfg = CURRENCY_CONFIGS[currency];
 
   const [scanLevel, setScanLevel] = useState<ScanLevel>("quick");
   const [engine, setEngine] = useState<EngineMode>("flash");
   const [engineOpen, setEngineOpen] = useState(false);
 
-  // Marketplace search & filters
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedBrand, setSelectedBrand] = useState("All Brands");
@@ -232,15 +243,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const [ebayItems, setEbayItems] = useState<EbayListingItem[]>([]);
   const [ebayNotice, setEbayNotice] = useState<string | null>(null);
 
-  // Multi-select for Batch Audit
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
-  const [batchProgress, setBatchProgress] = useState<{
-    completed: number;
-    total: number;
-    currentTitle: string;
-  } | null>(null);
+  const [batchProgress, setBatchProgress] = useState<BatchProgressState | null>(null);
 
-  // Authenticity Score Range Finder (0 - 1000)
   const [rangeFinderOpen, setRangeFinderOpen] = useState(false);
   const [rangeProductType, setRangeProductType] = useState("Sneakers & Trainers");
   const [rangeKeyword, setRangeKeyword] = useState("");
@@ -248,7 +253,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const [maxAuthScore, setMaxAuthScore] = useState<number>(1000);
   const [rangeFilterActive, setRangeFilterActive] = useState<boolean>(false);
 
-  // Manual upload / URL scan
   const [inputMode, setInputMode] = useState<"photos" | "url">("photos");
   const [listingUrl, setListingUrl] = useState("");
   const [itemHint, setItemHint] = useState("");
@@ -260,7 +264,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const [passStep, setPassStep] = useState(1);
   const [report, setReport] = useState<ForensicResult | null>(null);
   const [batchReports, setBatchReports] = useState<ForensicResult[]>([]);
-  const [activeBatchIndex, setActiveBatchIndex] = useState<number>(0);
+  const [activeBatchIdx, setActiveBatchIdx] = useState<number>(0);
   const [scanError, setScanError] = useState<string | null>(null);
 
   const activeLevel = SCAN_LEVELS.find((l) => l.id === scanLevel) || SCAN_LEVELS[0];
@@ -441,40 +445,33 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     setAnalyzing(true);
     setScanError(null);
     setBatchReports([]);
-    setActiveBatchIndex(0);
+    setActiveBatchIdx(0);
     setPassStep(1);
     const timer = setInterval(() => setPassStep((p) => (p < 4 ? p + 1 : 4)), 900);
     try {
       const numericPrice =
         overridePrice ?? (askingPrice ? parseFloat(askingPrice) : undefined);
-      const askingPriceGBP =
-        typeof numericPrice === "number" && !Number.isNaN(numericPrice)
-          ? Math.round((numericPrice / currencyCfg.rateFromGBP) * 100) / 100
-          : undefined;
+      const priceGBP =
+        typeof numericPrice === "number" ? convertToGBP(numericPrice, currency) : undefined;
       const marketContext =
         medianPrice > 0
           ? ` [Live ${currencyCfg.regionLabel} Median Benchmark: ${formatMoney(medianPrice, currency)}]`
           : "";
-      const res = await analyzeItemAuthenticity({
+      const rawRes = await analyzeItemAuthenticity({
         imageBase64: images[0]?.base64 || null,
         mimeType: images[0]?.mime || "image/jpeg",
         images: images.slice(0, 10).map((img) => ({ base64: img.base64, mime: img.mime })),
         itemHint: `${hintToUse || listingUrl.trim()}${marketContext}`,
-        askingPriceGBP,
-        engineMode: engine as any,
+        askingPriceGBP: priceGBP,
+        engineMode: engine,
       });
-      const enrichedRes: any = {
-        ...res,
+      const enrichedRes: ForensicResult = {
+        ...rawRes,
         currency,
-        currencyCode: currency,
-        marketplaceLabel: currencyCfg.regionLabel,
       };
       try {
         const prev = JSON.parse(localStorage.getItem("spottherep_vault") || "[]");
-        localStorage.setItem(
-          "spottherep_vault",
-          JSON.stringify([enrichedRes, ...prev.slice(0, 49)])
-        );
+        localStorage.setItem("spottherep_vault", JSON.stringify([enrichedRes, ...prev.slice(0, 49)]));
       } catch {}
       setReport(enrichedRes);
       onDecrementScan();
@@ -490,41 +487,27 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     if (selectedItemsList.length === 0) return;
     setAnalyzing(true);
     setScanError(null);
-    const total = selectedItemsList.length;
     const results: ForensicResult[] = [];
 
     try {
-      for (let idx = 0; idx < total; idx++) {
-        const item = selectedItemsList[idx];
+      for (let i = 0; i < selectedItemsList.length; i++) {
+        const item = selectedItemsList[i];
         setBatchProgress({
-          completed: idx,
-          total,
+          currentIndex: i,
+          total: selectedItemsList.length,
           currentTitle: item.title,
         });
 
-        const askingPriceGBP =
-          typeof item.price === "number" && item.price > 0
-            ? Math.round((item.price / currencyCfg.rateFromGBP) * 100) / 100
-            : undefined;
-
-        const res = await analyzeItemAuthenticity({
+        const priceGBP =
+          typeof item.price === "number" ? convertToGBP(item.price, currency) : undefined;
+        const rawRes = await analyzeItemAuthenticity({
           imageBase64: null,
           mimeType: "image/jpeg",
-          itemHint: `${item.title} (${item.condition}) [${currencyCfg.regionLabel} ${formatMoney(
-            item.price,
-            currency
-          )}]`,
-          askingPriceGBP,
-          engineMode: engine as any,
+          itemHint: `${item.title} — Condition: ${item.condition} (${currencyCfg.regionLabel})`,
+          askingPriceGBP: priceGBP,
+          engineMode: engine,
         });
-
-        const enrichedRes: any = {
-          ...res,
-          currency,
-          currencyCode: currency,
-          marketplaceLabel: currencyCfg.regionLabel,
-        };
-        results.push(enrichedRes);
+        results.push({ ...rawRes, currency });
       }
 
       if (results.length > 0) {
@@ -536,7 +519,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           );
         } catch {}
         setBatchReports(results);
-        setActiveBatchIndex(0);
+        setActiveBatchIdx(0);
         setReport(results[0]);
         onDecrementScan();
       }
@@ -551,7 +534,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const handleReset = () => {
     setReport(null);
     setBatchReports([]);
-    setActiveBatchIndex(0);
+    setActiveBatchIdx(0);
     setImages([]);
     setListingUrl("");
     setItemHint("");
@@ -582,10 +565,12 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         <ForensicReportCard
           report={report}
           batchReports={batchReports.length > 1 ? batchReports : undefined}
-          activeBatchIndex={activeBatchIndex}
-          onSelectBatchReport={(nextReport, idx) => {
-            setReport(nextReport);
-            setActiveBatchIndex(idx);
+          activeBatchIndex={activeBatchIdx}
+          onSelectBatchReport={(idx) => {
+            if (batchReports[idx]) {
+              setActiveBatchIdx(idx);
+              setReport(batchReports[idx]);
+            }
           }}
           currencyCode={currency}
           uploadedImages={images.map((i) => i.preview)}
@@ -601,7 +586,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* GLOBAL MARKETPLACE & CURRENCY SWITCHER */}
       <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 shadow-[3px_3px_0px_#0f172a] space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
@@ -613,7 +597,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           </span>
         </div>
         <div className="grid grid-cols-5 gap-1.5">
-          {SUPPORTED_CURRENCIES_LIST.map((c) => {
+          {SUPPORTED_CURRENCY_LIST.map((c) => {
             const active = currency === c.code;
             return (
               <button
@@ -639,7 +623,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         </div>
       </section>
 
-      {/* SCAN LEVEL & AI ENGINE */}
       <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-black uppercase tracking-wider text-slate-950">
@@ -721,7 +704,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         </div>
       </section>
 
-      {/* UPLOAD PHOTOS OR PASTE LISTING URL */}
       <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-4">
         <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border-2 border-slate-950">
           <button
@@ -864,7 +846,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             {batchProgress ? (
               <>
                 <p className="text-sm font-black">
-                  Auditing Item {batchProgress.completed + 1} of {batchProgress.total}...
+                  Auditing Item {batchProgress.currentIndex + 1} of {batchProgress.total}...
                 </p>
                 <p className="text-xs font-bold text-slate-300 truncate px-2">
                   {batchProgress.currentTitle}
@@ -899,7 +881,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         )}
       </section>
 
-      {/* AUTHENTICITY SCORE RANGE FINDER (0 - 1000) */}
       <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3">
         <button
           type="button"
@@ -1048,7 +1029,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         )}
       </section>
 
-      {/* LIVE GLOBAL MARKETPLACE SEARCH + MULTI-SELECT BATCH AUDIT */}
       <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
@@ -1164,7 +1144,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           </div>
         )}
 
-        {/* BATCH AUDIT ACTION BAR */}
         {selectedItemsList.length > 0 && (
           <div className="p-3.5 rounded-xl bg-emerald-50 border-2 border-slate-950 flex items-center justify-between gap-2">
             <div>
