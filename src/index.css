@@ -1,76 +1,69 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
 :root {
   color-scheme: light;
-  --surface-canvas: #eef2f6;
-  --surface-card: #ffffff;
-  --surface-subtle: #f8fafc;
-  --ink-primary: #090d16;
-  --ink-secondary: #1e293b;
-  --ink-muted: #475569;
-  --brand-primary: #1d4ed8;
-  --brand-hover: #1e40af;
+  --str-ink: #090d16;
+  --str-muted: #334155;
+  --str-surface: #ffffff;
+  --str-bg: #f1f5f9;
+  --str-accent: #1d4ed8;
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  -webkit-tap-highlight-color: transparent;
+@layer base {
+  html,
+  body {
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+    background-color: var(--str-bg);
+    color: var(--str-ink);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    margin: 0;
+    padding: 0;
+  }
+
+  #root {
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+    min-height: 100vh;
+    background-color: var(--str-bg);
+    color: var(--str-ink);
+  }
+
+  input,
+  select,
+  textarea {
+    background-color: #ffffff;
+    color: #090d16 !important;
+    -webkit-text-fill-color: #090d16;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #475569 !important;
+    -webkit-text-fill-color: #475569;
+    opacity: 1 !important;
+  }
 }
 
-html,
-body {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  max-width: 100vw;
-  overflow-x: hidden;
-  background-color: var(--surface-canvas) !important;
-  color: var(--ink-primary) !important;
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-#root {
-  width: 100%;
-  max-width: 100vw;
-  overflow-x: hidden;
-  min-height: 100vh;
-  background-color: var(--surface-canvas);
-}
-
-/* Enforce WCAG AAA dark ink on all light surfaces */
+/* Strict WCAG AAA contrast & mobile viewport guardrails */
 .bg-white,
 .bg-slate-50,
 .bg-slate-100,
-.bg-slate-200,
-.bg-emerald-50,
-.bg-emerald-100,
 .bg-amber-50,
 .bg-amber-100,
+.bg-emerald-50,
+.bg-emerald-100,
 .bg-rose-50,
 .bg-rose-100,
 .bg-blue-50,
 .bg-blue-100 {
-  color: #090d16 !important;
-}
-
-.bg-white h1,
-.bg-white h2,
-.bg-white h3,
-.bg-white p,
-.bg-white span,
-.bg-white label,
-.bg-white li,
-.bg-slate-100 h1,
-.bg-slate-100 h2,
-.bg-slate-100 h3,
-.bg-slate-100 p,
-.bg-slate-100 span,
-.bg-slate-100 label {
-  color: inherit;
+  color: #090d16;
 }
 
 .text-slate-950 {
@@ -89,80 +82,13 @@ body {
   color: #334155 !important;
 }
 
-.text-blue-700 {
-  color: #1d4ed8 !important;
-}
-
-/* Keep crisp pure white text on dark/brand interactive surfaces */
-.bg-blue-700,
-.bg-blue-800,
-.bg-emerald-700,
-.bg-emerald-800,
-.bg-emerald-950,
-.bg-slate-900,
-.bg-slate-950,
-.bg-red-700 {
-  color: #ffffff !important;
-}
-
-.bg-blue-700 *,
-.bg-blue-800 *,
-.bg-emerald-700 *,
-.bg-emerald-800 *,
-.bg-slate-950 * {
-  color: inherit;
-}
-
-/* Modernize harsh brutalist borders & shadows into clean mobile cards */
-section.bg-white,
-section.bg-rose-50,
-section.bg-emerald-50,
-section.bg-amber-50,
-section.bg-slate-100 {
-  border-color: #cbd5e1 !important;
-  border-width: 1.5px !important;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05), 0 10px 24px -6px rgba(15, 23, 42, 0.08) !important;
-}
-
-/* Crisp readable inputs & placeholders */
-input,
-select,
-textarea {
-  background-color: #ffffff !important;
-  color: #090d16 !important;
-  border-color: #94a3b8 !important;
+section {
   max-width: 100%;
+  border-radius: 1.25rem;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px -4px rgba(15, 23, 42, 0.08);
 }
 
-input:focus,
-select:focus,
-textarea:focus {
-  outline: none !important;
-  border-color: #1d4ed8 !important;
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.16) !important;
-}
-
-input::placeholder,
-textarea::placeholder {
-  color: #475569 !important;
-  opacity: 1 !important;
-}
-
-/* Smooth tactile button press */
-button {
-  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-button:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-/* Clean horizontal pill scrollers on narrow mobile screens */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
 }
