@@ -8,10 +8,11 @@
   #root {
     background-color: #f8fafc !important;
     color: #0f172a !important;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     overflow-x: hidden !important;
     max-width: 100vw !important;
     -webkit-font-smoothing: antialiased;
+    letter-spacing: -0.01em;
   }
 
   button,
@@ -36,6 +37,56 @@
   }
 }
 
+/* Force light surfaces so mobile dark-mode never creates dark-on-dark cards */
+.bg-white {
+  background-color: #ffffff !important;
+}
+
+.bg-slate-50 {
+  background-color: #f8fafc !important;
+}
+
+.bg-slate-100 {
+  background-color: #f1f5f9 !important;
+}
+
+.bg-slate-200 {
+  background-color: #e2e8f0 !important;
+}
+
+.bg-emerald-50 {
+  background-color: #ecfdf5 !important;
+}
+
+.bg-emerald-100 {
+  background-color: #d1fae5 !important;
+}
+
+.bg-rose-50 {
+  background-color: #fff1f2 !important;
+}
+
+.bg-rose-100 {
+  background-color: #ffe4e6 !important;
+}
+
+.bg-amber-50 {
+  background-color: #fffbeb !important;
+}
+
+.bg-amber-100 {
+  background-color: #fef3c7 !important;
+}
+
+.bg-blue-50 {
+  background-color: #eff6ff !important;
+}
+
+.bg-blue-100 {
+  background-color: #dbeafe !important;
+}
+
+/* WCAG AAA high-contrast dark slate ink */
 .text-slate-950 {
   color: #090d16 !important;
 }
@@ -46,4 +97,8 @@
 
 .text-slate-800 {
   color: #1e293b !important;
+}
+
+.text-slate-700 {
+  color: #334155 !important;
 }
