@@ -24,22 +24,89 @@ import {
   Layers,
   ListChecks,
 } from "lucide-react";
-import {
-  ForensicResult,
-  CurrencyCode,
-  getCurrencyConfig,
-  convertFromGBP,
-  formatMoney,
-} from "../lib/gemini";
+import { ForensicResult } from "../lib/gemini";
 
 export type ReportDetailLevel = "compact" | "standard" | "full";
+export type LocalCurrencyCode = "GBP" | "USD" | "EUR" | "AUD" | "CAD";
+
+interface LocalCurrencyMeta {
+  code: LocalCurrencyCode;
+  symbol: string;
+  label: string;
+  ebayDomain: string;
+  rateFromGBP: number;
+}
+
+const CURRENCY_MAP: Record<LocalCurrencyCode, LocalCurrencyMeta> = {
+  GBP: {
+    code: "GBP",
+    symbol: "£",
+    label: "UK (£ GBP)",
+    ebayDomain: "https://www.ebay.co.uk",
+    rateFromGBP: 1,
+  },
+  USD: {
+    code: "USD",
+    symbol: "$",
+    label: "US ($ USD)",
+    ebayDomain: "https://www.ebay.com",
+    rateFromGBP: 1.28,
+  },
+  EUR: {
+    code: "EUR",
+    symbol: "€",
+    label: "EU (€ EUR)",
+    ebayDomain: "https://www.ebay.de",
+    rateFromGBP: 1.17,
+  },
+  AUD: {
+    code: "AUD",
+    symbol: "A$",
+    label: "AU (A$ AUD)",
+    ebayDomain: "https://www.ebay.com.au",
+    rateFromGBP: 1.95,
+  },
+  CAD: {
+    code: "CAD",
+    symbol: "C$",
+    label: "CA (C$ CAD)",
+    ebayDomain: "https://www.ebay.ca",
+    rateFromGBP: 1.78,
+  },
+};
+
+function resolveCurrency(code?: string): LocalCurrencyMeta {
+  if (code && code in CURRENCY_MAP) {
+    return CURRENCY_MAP[code as LocalCurrencyCode];
+  }
+  return CURRENCY_MAP.GBP;
+}
+
+function toCurrencyFromGBP(amountGBP: number, target: LocalCurrencyCode): number {
+  const cfg = resolveCurrency(target);
+  return Math.round(amountGBP * cfg.rateFromGBP * 100) / 100;
+}
+
+function displayMoney(
+  amount: number | undefined | null,
+  currency: LocalCurrencyCode = "GBP",
+  decimals = 0
+): string {
+  if (typeof amount !== "number" || Number.isNaN(amount)) return "";
+  const cfg = resolveCurrency(currency);
+  const formatted = amount.toLocaleString("en-GB", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return `${cfg.symbol}${formatted}`;
+}
 
 interface ForensicReportCardProps {
   report: ForensicResult;
   batchReports?: ForensicResult[];
   activeBatchIndex?: number;
   onSelectBatchReport?: (report: ForensicResult, index: number) => void;
-  currencyCode?: CurrencyCode;
+  currencyCode?: LocalCurrencyCode;
   uploadedImages?: string[];
   onReset: () => void;
   onSelectPreset?: (presetPrompt: string) => void;
@@ -75,20 +142,21 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
   const [flipOpen, setFlipOpen] = useState(false);
   const [copiedBanner, setCopiedBanner] = useState<string | null>(null);
 
-  const activeCurrency: CurrencyCode =
-    currencyCode || report.currency || "GBP";
-  const currCfg = getCurrencyConfig(activeCurrency);
-  const cleanEbayHost = currCfg.ebayDomain.replace(/^https?:\/\//, "");
+  const reportAny = report as any;
+  const rawCurrency =
+    currencyCode || report.currency || reportAny.currencyCode || "GBP";
+  const currCfg = resolveCurrency(rawCurrency);
+  const activeCurrency = currCfg.code;
 
   const toLocal = (gbpVal?: number, directLocalVal?: number): number => {
     if (
       typeof directLocalVal === "number" &&
-      activeCurrency === (report.currency || "GBP")
+      activeCurrency === resolveCurrency(report.currency || reportAny.currencyCode).code
     ) {
       return directLocalVal;
     }
     if (typeof gbpVal === "number") {
-      return convertFromGBP(gbpVal, activeCurrency);
+      return toCurrencyFromGBP(gbpVal, activeCurrency);
     }
     return 0;
   };
@@ -136,9 +204,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
       : [380, 410, 395, 425, 390, 415];
 
   const trendPoints = rawTrendPoints.map((pt) =>
-    activeCurrency === (report.currency || "GBP")
-      ? pt
-      : convertFromGBP(pt, activeCurrency)
+    toCurrencyFromGBP(pt, activeCurrency)
   );
 
   const minTrend = Math.min(...trendPoints);
@@ -163,10 +229,10 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
 
   const encodedItem = encodeURIComponent(report.identifiedItemName);
 
-  const estimatedResale = fmvLocal || convertFromGBP(400, activeCurrency);
+  const estimatedResale = fmvLocal || toCurrencyFromGBP(400, activeCurrency);
   const parsedBuy = parseFloat(buyPriceInput) || 0;
   const ebayFee = estimatedResale * 0.13;
-  const postageCost = convertFromGBP(8, activeCurrency);
+  const postageCost = toCurrencyFromGBP(8, activeCurrency);
   const netProfit = estimatedResale - parsedBuy - ebayFee - postageCost;
 
   const handleToggleQuestion = (idx: number) => {
@@ -205,7 +271,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
       `Marketplace Currency: ${currCfg.code} (${currCfg.label})`,
       `Verdict: ${report.verdict} (${report.confidenceScore}% Confidence)`,
       `Authenticity Index: ${authIndex} / 1000`,
-      `Estimated Fair Market Value: ${formatMoney(fmvLocal, activeCurrency)}`,
+      `Estimated Fair Market Value: ${displayMoney(fmvLocal, activeCurrency)}`,
       "",
       "EXECUTIVE SUMMARY:",
       report.summary,
@@ -247,11 +313,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
   const showStandardOrFull = detailLevel === "standard" || detailLevel === "full";
   const showFullOnly = detailLevel === "full";
 
-  const resolvedBatchIndex =
-    typeof activeBatchIndex === "number"
-      ? activeBatchIndex
-      : batchReports.findIndex((b) => b.caseId === report.caseId);
-
   return (
     <div className="space-y-4">
       {copiedBanner && (
@@ -274,7 +335,10 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
           </div>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {batchReports.map((item, idx) => {
-              const selected = idx === resolvedBatchIndex;
+              const selected =
+                typeof activeBatchIndex === "number"
+                  ? idx === activeBatchIndex
+                  : item.caseId === report.caseId;
               const badgeColor =
                 item.verdict === "REPLICA"
                   ? "bg-rose-200 text-slate-950"
@@ -422,7 +486,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
           </p>
         </div>
 
-        {/* AUTHENTICITY INDEX */}
         <div className="bg-white rounded-xl p-4 border-2 border-slate-950 space-y-3">
           <div className="flex items-start justify-between">
             <div>
@@ -508,7 +571,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
           </h3>
           {rrpLocal > 0 && (
             <span className="text-xs font-black text-slate-950">
-              RRP {formatMoney(rrpLocal, activeCurrency)}
+              RRP {displayMoney(rrpLocal, activeCurrency)}
             </span>
           )}
         </div>
@@ -519,7 +582,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
               FAIR MARKET VALUE
             </p>
             <p className="text-xl font-black text-slate-950 mt-0.5">
-              {fmvLocal > 0 ? formatMoney(fmvLocal, activeCurrency) : "N/A"}
+              {fmvLocal > 0 ? displayMoney(fmvLocal, activeCurrency) : "N/A"}
             </p>
           </div>
           <div className="p-3.5 rounded-xl bg-slate-100 border-2 border-slate-950">
@@ -527,8 +590,8 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
               SECONDHAND BAND
             </p>
             <p className="text-sm font-black text-slate-950 mt-1">
-              {formatMoney(lowLocal, activeCurrency)} –{" "}
-              {formatMoney(highLocal, activeCurrency)}
+              {displayMoney(lowLocal, activeCurrency)} –{" "}
+              {displayMoney(highLocal, activeCurrency)}
             </p>
           </div>
         </div>
@@ -600,9 +663,9 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
                 {report.recentSoldComps.map((comp, idx) => {
                   const localCompPrice =
                     typeof comp.soldPriceLocal === "number" &&
-                    activeCurrency === (report.currency || "GBP")
+                    activeCurrency === resolveCurrency(report.currency).code
                       ? comp.soldPriceLocal
-                      : convertFromGBP(comp.soldPriceGBP, activeCurrency);
+                      : toCurrencyFromGBP(comp.soldPriceGBP, activeCurrency);
                   return (
                     <div
                       key={idx}
@@ -618,7 +681,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
                       </div>
                       <div className="text-right shrink-0">
                         <p className="font-black text-emerald-800">
-                          {formatMoney(localCompPrice, activeCurrency)}
+                          {displayMoney(localCompPrice, activeCurrency)}
                         </p>
                         <p className="text-[10px] font-bold text-slate-700">
                           {comp.dateLabel}
@@ -659,12 +722,12 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
                   </div>
                   <div className="flex justify-between font-bold text-slate-800">
                     <span>Est. Resale (FMV)</span>
-                    <span>{formatMoney(estimatedResale, activeCurrency, 2)}</span>
+                    <span>{displayMoney(estimatedResale, activeCurrency, 2)}</span>
                   </div>
                   <div className="flex justify-between font-bold text-slate-800">
                     <span>Est. Marketplace Fees &amp; Postage</span>
                     <span>
-                      -{formatMoney(ebayFee + postageCost, activeCurrency, 2)}
+                      -{displayMoney(ebayFee + postageCost, activeCurrency, 2)}
                     </span>
                   </div>
                   <div className="flex justify-between font-black text-sm text-slate-950 border-t border-slate-300 pt-1.5">
@@ -675,8 +738,8 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
                       }
                     >
                       {netProfit >= 0
-                        ? `+${formatMoney(netProfit, activeCurrency, 2)}`
-                        : `-${formatMoney(Math.abs(netProfit), activeCurrency, 2)}`}
+                        ? `+${displayMoney(netProfit, activeCurrency, 2)}`
+                        : `-${displayMoney(Math.abs(netProfit), activeCurrency, 2)}`}
                     </span>
                   </div>
                 </div>
@@ -951,7 +1014,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </section>
       )}
 
-      {/* FIND ME A REAL ONE & MODEL PRESETS (FULL FORENSIC) */}
+      {/* FIND ME A REAL ONE & MODEL PRESETS */}
       {showFullOnly && (
         <>
           <section className="bg-emerald-50 rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-3.5">
@@ -968,7 +1031,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
             </p>
 
             <a
-              href={`https://${cleanEbayHost}/sch/i.html?_nkw=${encodedItem}&rt=nc&LH_Auth=1`}
+              href={`${currCfg.ebayDomain}/sch/i.html?_nkw=${encodedItem}&rt=nc&LH_Auth=1`}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black flex items-center justify-center gap-2 border-2 border-slate-950"
