@@ -2,68 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: light;
-  --str-ink: #090d16;
-  --str-muted: #334155;
-  --str-surface: #ffffff;
-  --str-bg: #f1f5f9;
-  --str-accent: #1d4ed8;
-}
-
 @layer base {
   html,
-  body {
-    width: 100%;
-    max-width: 100vw;
-    overflow-x: hidden;
-    background-color: var(--str-bg);
-    color: var(--str-ink);
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  body,
+  #root {
+    background-color: #f8fafc !important;
+    color: #0f172a !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-x: hidden !important;
+    max-width: 100vw !important;
     -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    margin: 0;
-    padding: 0;
   }
 
-  #root {
-    width: 100%;
-    max-width: 100vw;
-    overflow-x: hidden;
-    min-height: 100vh;
-    background-color: var(--str-bg);
-    color: var(--str-ink);
+  button,
+  label,
+  input,
+  select,
+  textarea {
+    color-scheme: light !important;
   }
 
   input,
   select,
   textarea {
-    background-color: #ffffff;
-    color: #090d16 !important;
-    -webkit-text-fill-color: #090d16;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
   }
 
   input::placeholder,
   textarea::placeholder {
-    color: #475569 !important;
-    -webkit-text-fill-color: #475569;
+    color: #64748b !important;
     opacity: 1 !important;
   }
-}
-
-/* Strict WCAG AAA contrast & mobile viewport guardrails */
-.bg-white,
-.bg-slate-50,
-.bg-slate-100,
-.bg-amber-50,
-.bg-amber-100,
-.bg-emerald-50,
-.bg-emerald-100,
-.bg-rose-50,
-.bg-rose-100,
-.bg-blue-50,
-.bg-blue-100 {
-  color: #090d16;
 }
 
 .text-slate-950 {
@@ -76,19 +46,4 @@
 
 .text-slate-800 {
   color: #1e293b !important;
-}
-
-.text-slate-700 {
-  color: #334155 !important;
-}
-
-section {
-  max-width: 100%;
-  border-radius: 1.25rem;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px -4px rgba(15, 23, 42, 0.08);
-}
-
-button,
-a {
-  -webkit-tap-highlight-color: transparent;
 }
