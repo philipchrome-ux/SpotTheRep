@@ -40,9 +40,8 @@ interface CurrencyConfig {
   symbol: string;
   label: string;
   regionName: string;
-  ebayId: string;
-  host: string;
-  regionLabel: string;
+  marketplace: string;
+  ebayDomain: string;
   rateFromGBP: number;
 }
 
@@ -52,9 +51,8 @@ const CURRENCY_CONFIGS: Record<SupportedCurrency, CurrencyConfig> = {
     symbol: "£",
     label: "UK (£ GBP)",
     regionName: "UK",
-    ebayId: "EBAY_GB",
-    host: "https://www.ebay.co.uk",
-    regionLabel: "eBay UK",
+    marketplace: "EBAY_GB",
+    ebayDomain: "https://www.ebay.co.uk",
     rateFromGBP: 1,
   },
   USD: {
@@ -62,9 +60,8 @@ const CURRENCY_CONFIGS: Record<SupportedCurrency, CurrencyConfig> = {
     symbol: "$",
     label: "US ($ USD)",
     regionName: "US",
-    ebayId: "EBAY_US",
-    host: "https://www.ebay.com",
-    regionLabel: "eBay US",
+    marketplace: "EBAY_US",
+    ebayDomain: "https://www.ebay.com",
     rateFromGBP: 1.28,
   },
   EUR: {
@@ -72,9 +69,8 @@ const CURRENCY_CONFIGS: Record<SupportedCurrency, CurrencyConfig> = {
     symbol: "€",
     label: "EU (€ EUR)",
     regionName: "EU",
-    ebayId: "EBAY_DE",
-    host: "https://www.ebay.de",
-    regionLabel: "eBay EU",
+    marketplace: "EBAY_DE",
+    ebayDomain: "https://www.ebay.de",
     rateFromGBP: 1.17,
   },
   AUD: {
@@ -82,9 +78,8 @@ const CURRENCY_CONFIGS: Record<SupportedCurrency, CurrencyConfig> = {
     symbol: "A$",
     label: "AU (A$ AUD)",
     regionName: "Australia",
-    ebayId: "EBAY_AU",
-    host: "https://www.ebay.com.au",
-    regionLabel: "eBay AU",
+    marketplace: "EBAY_AU",
+    ebayDomain: "https://www.ebay.com.au",
     rateFromGBP: 1.95,
   },
   CAD: {
@@ -92,20 +87,15 @@ const CURRENCY_CONFIGS: Record<SupportedCurrency, CurrencyConfig> = {
     symbol: "C$",
     label: "CA (C$ CAD)",
     regionName: "Canada",
-    ebayId: "EBAY_CA",
-    host: "https://www.ebay.ca",
-    regionLabel: "eBay CA",
+    marketplace: "EBAY_CA",
+    ebayDomain: "https://www.ebay.ca",
     rateFromGBP: 1.78,
   },
 };
 
-const SUPPORTED_CURRENCY_LIST: CurrencyConfig[] = Object.values(CURRENCY_CONFIGS);
+const CURRENCY_LIST: CurrencyConfig[] = Object.values(CURRENCY_CONFIGS);
 
-function formatMoney(
-  amount: number | undefined | null,
-  currency: SupportedCurrency = "GBP",
-  decimals = 0
-): string {
+function localFormatMoney(amount: number | undefined | null, currency: SupportedCurrency = "GBP", decimals = 0): string {
   if (typeof amount !== "number" || Number.isNaN(amount)) return "";
   const cfg = CURRENCY_CONFIGS[currency] || CURRENCY_CONFIGS.GBP;
   const formatted = amount.toLocaleString("en-GB", {
@@ -113,12 +103,6 @@ function formatMoney(
     maximumFractionDigits: decimals,
   });
   return `${cfg.symbol}${formatted}`;
-}
-
-function convertToGBP(amountLocal: number, sourceCurrency: SupportedCurrency = "GBP"): number {
-  const cfg = CURRENCY_CONFIGS[sourceCurrency] || CURRENCY_CONFIGS.GBP;
-  if (!cfg.rateFromGBP) return amountLocal;
-  return Math.round((amountLocal / cfg.rateFromGBP) * 100) / 100;
 }
 
 interface EbayListingItem {
@@ -137,11 +121,22 @@ interface EbayListingItem {
   estimatedScore?: number;
 }
 
-interface BatchProgressState {
+interface BatchProgress {
   currentIndex: number;
   total: number;
   currentTitle: string;
 }
+
+const MARKETPLACE_DOMAINS: Record<
+  SupportedCurrency,
+  { ebayId: string; host: string; regionLabel: string }
+> = {
+  GBP: { ebayId: "EBAY_GB", host: "https://www.ebay.co.uk", regionLabel: "eBay UK" },
+  USD: { ebayId: "EBAY_US", host: "https://www.ebay.com", regionLabel: "eBay US" },
+  EUR: { ebayId: "EBAY_DE", host: "https://www.ebay.de", regionLabel: "eBay EU" },
+  AUD: { ebayId: "EBAY_AU", host: "https://www.ebay.com.au", regionLabel: "eBay AU" },
+  CAD: { ebayId: "EBAY_CA", host: "https://www.ebay.ca", regionLabel: "eBay CA" },
+};
 
 const SCAN_LEVELS: { id: ScanLevel; title: string; time: string; desc: string }[] = [
   { id: "quick", title: "Quick Triage", time: "~2s", desc: "Fast first look before you bid." },
@@ -228,7 +223,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   onDecrementScan,
 }) => {
   const [currency, setCurrency] = useState<SupportedCurrency>("GBP");
-  const currencyCfg = CURRENCY_CONFIGS[currency];
+  const currencyCfg = CURRENCY_CONFIGS[currency] || CURRENCY_CONFIGS.GBP;
+  const marketCfg = MARKETPLACE_DOMAINS[currency];
 
   const [scanLevel, setScanLevel] = useState<ScanLevel>("quick");
   const [engine, setEngine] = useState<EngineMode>("flash");
@@ -244,7 +240,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const [ebayNotice, setEbayNotice] = useState<string | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
-  const [batchProgress, setBatchProgress] = useState<BatchProgressState | null>(null);
+  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
 
   const [rangeFinderOpen, setRangeFinderOpen] = useState(false);
   const [rangeProductType, setRangeProductType] = useState("Sneakers & Trainers");
@@ -308,7 +304,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
     const payload = {
       query: finalQuery,
-      marketplace: currencyCfg.ebayId,
+      marketplace: marketCfg.ebayId,
       currency,
       limit: 16,
       sort: sortBy,
@@ -335,7 +331,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             currency: String(r.currency || currency),
             condition: String(r.condition || "Pre-owned"),
             image: r.image || r.imageUrl || null,
-            url: String(r.url || r.itemWebUrl || currencyCfg.host),
+            url: String(r.url || r.itemWebUrl || marketCfg.host),
             seller: r.seller || null,
           }))
         : Array.isArray(res.data?.results)
@@ -346,7 +342,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             currency: String(r.price?.currency || currency),
             condition: String(r.condition || "Pre-owned"),
             image: r.imageUrl || null,
-            url: String(r.itemAffiliateWebUrl || r.itemWebUrl || currencyCfg.host),
+            url: String(r.itemAffiliateWebUrl || r.itemWebUrl || marketCfg.host),
             seller: r.seller || null,
           }))
         : [];
@@ -368,7 +364,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     } catch {
       setEbayItems([]);
       setEbayNotice(
-        `Live Edge Function offline — open ${currencyCfg.regionLabel} directly or run an AI audit above.`
+        `Live Edge Function offline — open ${marketCfg.regionLabel} directly or run an AI audit above.`
       );
     } finally {
       setEbayLoading(false);
@@ -451,29 +447,32 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     try {
       const numericPrice =
         overridePrice ?? (askingPrice ? parseFloat(askingPrice) : undefined);
-      const priceGBP =
-        typeof numericPrice === "number" ? convertToGBP(numericPrice, currency) : undefined;
+      const numericGBP =
+        typeof numericPrice === "number" && !Number.isNaN(numericPrice)
+          ? Math.round((numericPrice / currencyCfg.rateFromGBP) * 100) / 100
+          : undefined;
       const marketContext =
         medianPrice > 0
-          ? ` [Live ${currencyCfg.regionLabel} Median Benchmark: ${formatMoney(medianPrice, currency)}]`
+          ? ` [Live ${marketCfg.regionLabel} Median Benchmark: ${localFormatMoney(medianPrice, currency)}]`
           : "";
-      const rawRes = await analyzeItemAuthenticity({
+      const res = await analyzeItemAuthenticity({
         imageBase64: images[0]?.base64 || null,
         mimeType: images[0]?.mime || "image/jpeg",
         images: images.slice(0, 10).map((img) => ({ base64: img.base64, mime: img.mime })),
         itemHint: `${hintToUse || listingUrl.trim()}${marketContext}`,
-        askingPriceGBP: priceGBP,
-        engineMode: engine,
+        askingPriceGBP: numericGBP,
+        engineMode: engine as any,
       });
-      const enrichedRes: ForensicResult = {
-        ...rawRes,
+      const enrichedResult: any = {
+        ...res,
         currency,
+        marketplaceLabel: marketCfg.regionLabel,
       };
       try {
         const prev = JSON.parse(localStorage.getItem("spottherep_vault") || "[]");
-        localStorage.setItem("spottherep_vault", JSON.stringify([enrichedRes, ...prev.slice(0, 49)]));
+        localStorage.setItem("spottherep_vault", JSON.stringify([enrichedResult, ...prev.slice(0, 49)]));
       } catch {}
-      setReport(enrichedRes);
+      setReport(enrichedResult);
       onDecrementScan();
     } catch (err: any) {
       setScanError(err.message || "Forensic scan failed. Please try again.");
@@ -497,17 +496,21 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           total: selectedItemsList.length,
           currentTitle: item.title,
         });
-
-        const priceGBP =
-          typeof item.price === "number" ? convertToGBP(item.price, currency) : undefined;
-        const rawRes = await analyzeItemAuthenticity({
+        const numericGBP =
+          item.price > 0
+            ? Math.round((item.price / currencyCfg.rateFromGBP) * 100) / 100
+            : undefined;
+        const res = await analyzeItemAuthenticity({
           imageBase64: null,
-          mimeType: "image/jpeg",
-          itemHint: `${item.title} — Condition: ${item.condition} (${currencyCfg.regionLabel})`,
-          askingPriceGBP: priceGBP,
-          engineMode: engine,
+          itemHint: `${item.title} — Condition: ${item.condition} (${marketCfg.regionLabel})`,
+          askingPriceGBP: numericGBP,
+          engineMode: engine as any,
         });
-        results.push({ ...rawRes, currency });
+        results.push({
+          ...(res as any),
+          currency,
+          marketplaceLabel: marketCfg.regionLabel,
+        });
       }
 
       if (results.length > 0) {
@@ -566,11 +569,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           report={report}
           batchReports={batchReports.length > 1 ? batchReports : undefined}
           activeBatchIndex={activeBatchIdx}
-          onSelectBatchReport={(idx) => {
-            if (batchReports[idx]) {
-              setActiveBatchIdx(idx);
-              setReport(batchReports[idx]);
-            }
+          onSelectBatchReport={(nextReport, idx) => {
+            setReport(nextReport);
+            if (typeof idx === "number") setActiveBatchIdx(idx);
           }}
           currencyCode={currency}
           uploadedImages={images.map((i) => i.preview)}
@@ -593,11 +594,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             GLOBAL MARKETPLACE &amp; CURRENCY
           </span>
           <span className="px-2.5 py-0.5 rounded-full bg-blue-100 border border-slate-950 text-slate-950 text-[10px] font-black">
-            {currencyCfg.regionLabel} • {currencyCfg.symbol}
+            {marketCfg.regionLabel} • {currencyCfg.symbol}
           </span>
         </div>
         <div className="grid grid-cols-5 gap-1.5">
-          {SUPPORTED_CURRENCY_LIST.map((c) => {
+          {CURRENCY_LIST.map((c) => {
             const active = currency === c.code;
             return (
               <button
@@ -786,7 +787,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             type="url"
             value={listingUrl}
             onChange={(e) => handleUrlChange(e.target.value)}
-            placeholder={`${currencyCfg.host}/itm/... or Vinted / Depop link`}
+            placeholder={`${marketCfg.host}/itm/... or Vinted / Depop link`}
             className="w-full px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
           />
         )}
@@ -1032,13 +1033,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
-            <Search className="w-4 h-4 stroke-[2.5] text-blue-700" /> LIVE {currencyCfg.regionLabel.toUpperCase()} SEARCH
+            <Search className="w-4 h-4 stroke-[2.5] text-blue-700" /> LIVE {marketCfg.regionLabel.toUpperCase()} SEARCH
           </h2>
           <span
             style={{ backgroundColor: "#065f46", color: "#ffffff" }}
             className="px-2.5 py-1 rounded-full text-[10px] font-black tracking-wide"
           >
-            {currencyCfg.ebayId} LIVE
+            {marketCfg.ebayId} LIVE
           </span>
         </div>
 
@@ -1054,7 +1055,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search ${currencyCfg.regionLabel} (e.g. Prada bag, Dunk Low)...`}
+            placeholder={`Search ${marketCfg.regionLabel} (e.g. Prada bag, Dunk Low)...`}
             className="flex-1 min-w-0 px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
           />
           <button
@@ -1129,7 +1130,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         {medianPrice > 0 && (
           <div className="p-3 rounded-xl bg-blue-50 border-2 border-slate-950 flex items-center justify-between gap-2 text-xs font-black text-slate-950">
             <span>
-              {currencyCfg.regionLabel} Median: {formatMoney(medianPrice, currency)}
+              {marketCfg.regionLabel} Median: {localFormatMoney(medianPrice, currency)}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -1174,14 +1175,14 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               {ebayNotice}
             </span>
             <a
-              href={`${currencyCfg.host}/sch/i.html?_nkw=${encodeURIComponent(
+              href={`${marketCfg.host}/sch/i.html?_nkw=${encodeURIComponent(
                 searchQuery || "designer"
               )}`}
               target="_blank"
               rel="noopener noreferrer"
               className="underline font-black text-blue-800 shrink-0"
             >
-              {currencyCfg.regionLabel} ↗
+              {marketCfg.regionLabel} ↗
             </a>
           </div>
         )}
@@ -1208,7 +1209,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
                         src={
                           item.image ||
                           `https://placehold.co/300x220/f1f5f9/0f172a?text=${encodeURIComponent(
-                            currencyCfg.regionLabel
+                            marketCfg.regionLabel
                           )}`
                         }
                         alt={item.title}
@@ -1261,7 +1262,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
                         {item.title}
                       </p>
                       <p className="text-sm font-black text-slate-950">
-                        {formatMoney(price, currency)}
+                        {localFormatMoney(price, currency)}
                       </p>
                       {item.seller?.username && (
                         <p className="text-[10px] font-bold text-slate-700 flex items-center gap-1 truncate">
@@ -1289,7 +1290,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label={`Open on ${currencyCfg.regionLabel}`}
+                      aria-label={`Open on ${marketCfg.regionLabel}`}
                       className="p-1.5 rounded-lg border border-slate-950 text-slate-950 bg-white hover:bg-slate-100"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
