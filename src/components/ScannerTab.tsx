@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import {
   Search,
   Upload,
@@ -15,8 +15,25 @@ import {
   X,
   AlertTriangle,
   Sparkles,
+  Globe,
+  CheckSquare,
+  Square,
+  SlidersHorizontal,
+  Layers,
+  Star,
 } from "lucide-react";
-import { analyzeItemAuthenticity, ForensicResult } from "../lib/gemini";
+import {
+  analyzeItemAuthenticity,
+  analyzeBatchItems,
+  ForensicResult,
+  SupportedCurrency,
+  SUPPORTED_CURRENCIES,
+  getCurrencyConfig,
+  formatMoney,
+  BatchAuditCandidate,
+  BatchProgressUpdate,
+  EngineMode,
+} from "../lib/gemini";
 import { supabase } from "../lib/supabase";
 import { ForensicReportCard } from "./ForensicReportCard";
 
@@ -26,7 +43,33 @@ interface ScannerTabProps {
 }
 
 type ScanLevel = "quick" | "standard" | "deep";
-type EngineMode = "flash" | "forensic" | "claude" | "consensus";
+
+interface EbayListingItem {
+  id: string;
+  title: string;
+  price: number;
+  currency: string;
+  condition: string;
+  image: string | null;
+  url: string;
+  seller?: {
+    username?: string;
+    feedbackPercentage?: string;
+    feedbackScore?: string;
+  } | null;
+  estimatedScore?: number;
+}
+
+const MARKETPLACE_DOMAINS: Record<
+  SupportedCurrency,
+  { ebayId: string; host: string; regionLabel: string }
+> = {
+  GBP: { ebayId: "EBAY_GB", host: "https://www.ebay.co.uk", regionLabel: "eBay UK" },
+  USD: { ebayId: "EBAY_US", host: "https://www.ebay.com", regionLabel: "eBay US" },
+  EUR: { ebayId: "EBAY_DE", host: "https://www.ebay.de", regionLabel: "eBay EU" },
+  AUD: { ebayId: "EBAY_AU", host: "https://www.ebay.com.au", regionLabel: "eBay AU" },
+  CAD: { ebayId: "EBAY_CA", host: "https://www.ebay.ca", regionLabel: "eBay CA" },
+};
 
 const SCAN_LEVELS: { id: ScanLevel; title: string; time: string; desc: string }[] = [
   { id: "quick", title: "Quick Triage", time: "~2s", desc: "Fast first look before you bid." },
@@ -41,26 +84,108 @@ const ENGINES: { id: EngineMode; name: string; desc: string }[] = [
   { id: "consensus", name: "Dual-AI Consensus", desc: "Two engines, cross-checked verdict" },
 ];
 
-const QUICK_DEMOS = [
-  { label: "Nike Dunk Low Panda (£65)", hint: "Nike Dunk Low Retro White Black Panda UK 9", price: 65 },
-  { label: "LV Neverfull MM (£1,150)", hint: "Louis Vuitton Neverfull MM Monogram Canvas Tote", price: 1150 },
-  { label: "Rolex Submariner (£8,900)", hint: "Rolex Submariner Date 116610LN Box & Papers", price: 8900 },
+const PRODUCT_TYPE_PRESETS = [
+  "Sneakers & Trainers",
+  "Designer Handbags",
+  "Luxury Watches",
+  "Streetwear & Hoodies",
+  "Outerwear & Jackets",
+  "Jewellery & Accessories",
 ];
 
-export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrementScan }) => {
+const SCORE_BAND_PRESETS = [
+  { label: "Verified Safe (750–1000)", min: 750, max: 1000 },
+  { label: "Moderate / Check Tags (450–749)", min: 450, max: 749 },
+  { label: "High Replica Risk (0–449)", min: 0, max: 449 },
+  { label: "All Scores (0–1000)", min: 0, max: 1000 },
+];
+
+const QUICK_DEMOS = [
+  { label: "Nike Dunk Low Panda (65)", hint: "Nike Dunk Low Retro White Black Panda UK 9", price: 65 },
+  { label: "LV Neverfull MM (1,150)", hint: "Louis Vuitton Neverfull MM Monogram Canvas Tote", price: 1150 },
+  { label: "Rolex Submariner (8,900)", hint: "Rolex Submariner Date 116610LN Box & Papers", price: 8900 },
+];
+
+function estimateListingAuthenticityScore(
+  item: { title: string; price: number; condition: string; seller?: any },
+  medianPrice: number
+): number {
+  let score = 680;
+  const titleLower = item.title.toLowerCase();
+
+  if (
+    titleLower.includes("authenticity guarantee") ||
+    titleLower.includes("box & papers") ||
+    titleLower.includes("receipt") ||
+    titleLower.includes("clg") ||
+    titleLower.includes("certilogo") ||
+    titleLower.includes("deadstock")
+  ) {
+    score += 130;
+  }
+
+  if (
+    titleLower.includes("1:1") ||
+    titleLower.includes("rep ") ||
+    titleLower.includes("replica") ||
+    titleLower.includes("ua ") ||
+    titleLower.includes("no box no receipt") ||
+    titleLower.includes("custom made")
+  ) {
+    score -= 360;
+  }
+
+  const fbPct = parseFloat(item.seller?.feedbackPercentage || "0");
+  const fbCount = parseInt(item.seller?.feedbackScore || "0", 10);
+  if (fbPct >= 99.5 && fbCount >= 500) score += 90;
+  else if (fbPct >= 98.5 && fbCount >= 100) score += 45;
+  else if (fbPct > 0 && fbPct < 96) score -= 140;
+
+  if (medianPrice > 0 && item.price > 0) {
+    const ratio = item.price / medianPrice;
+    if (ratio < 0.4) score -= 290;
+    else if (ratio < 0.6) score -= 160;
+    else if (ratio >= 0.8 && ratio <= 1.35) score += 60;
+  }
+
+  return Math.max(40, Math.min(985, Math.round(score)));
+}
+
+export const ScannerTab: React.FC<ScannerTabProps> = ({
+  scansRemaining,
+  onDecrementScan,
+}) => {
+  const [currency, setCurrency] = useState<SupportedCurrency>("GBP");
+  const currencyCfg = getCurrencyConfig(currency);
+  const marketCfg = MARKETPLACE_DOMAINS[currency];
+
   const [scanLevel, setScanLevel] = useState<ScanLevel>("quick");
   const [engine, setEngine] = useState<EngineMode>("flash");
   const [engineOpen, setEngineOpen] = useState(false);
 
+  // Marketplace search & filters
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedBrand, setSelectedBrand] = useState("All Brands");
   const [selectedCondition, setSelectedCondition] = useState("All");
   const [sortBy, setSortBy] = useState("bestMatch");
   const [ebayLoading, setEbayLoading] = useState(false);
-  const [ebayItems, setEbayItems] = useState<any[]>([]);
+  const [ebayItems, setEbayItems] = useState<EbayListingItem[]>([]);
   const [ebayNotice, setEbayNotice] = useState<string | null>(null);
 
+  // Multi-select for Batch Audit
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [batchProgress, setBatchProgress] = useState<BatchProgressUpdate | null>(null);
+
+  // Authenticity Score Range Finder (0 - 1000)
+  const [rangeFinderOpen, setRangeFinderOpen] = useState(false);
+  const [rangeProductType, setRangeProductType] = useState("Sneakers & Trainers");
+  const [rangeKeyword, setRangeKeyword] = useState("");
+  const [minAuthScore, setMinAuthScore] = useState<number>(750);
+  const [maxAuthScore, setMaxAuthScore] = useState<number>(1000);
+  const [rangeFilterActive, setRangeFilterActive] = useState<boolean>(false);
+
+  // Manual upload / URL scan
   const [inputMode, setInputMode] = useState<"photos" | "url">("photos");
   const [listingUrl, setListingUrl] = useState("");
   const [itemHint, setItemHint] = useState("");
@@ -71,6 +196,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
   const [analyzing, setAnalyzing] = useState(false);
   const [passStep, setPassStep] = useState(1);
   const [report, setReport] = useState<ForensicResult | null>(null);
+  const [batchReports, setBatchReports] = useState<ForensicResult[]>([]);
   const [scanError, setScanError] = useState<string | null>(null);
 
   const activeLevel = SCAN_LEVELS.find((l) => l.id === scanLevel) || SCAN_LEVELS[0];
@@ -93,7 +219,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
     }
   };
 
-  const handleEbaySearch = async (overrideQuery?: string) => {
+  const handleEbaySearch = async (overrideQuery?: string, enforceScoreBand = false) => {
     const base = (overrideQuery ?? searchQuery).trim();
     const finalQuery = [
       base,
@@ -103,14 +229,20 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
       .filter(Boolean)
       .join(" ")
       .trim();
+
     if (!finalQuery) return;
     setEbayLoading(true);
     setEbayNotice(null);
+    setSelectedIds({});
+    if (enforceScoreBand) {
+      setRangeFilterActive(true);
+    }
 
     const payload = {
       query: finalQuery,
-      marketplace: "EBAY_GB",
-      limit: 10,
+      marketplace: marketCfg.ebayId,
+      currency,
+      limit: 16,
       sort: sortBy,
       condition:
         selectedCondition === "New"
@@ -127,28 +259,96 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
       }
       if (res.error) throw new Error(res.error.message);
 
-      const rawList = Array.isArray(res.data?.items)
-        ? res.data.items
+      const rawList: EbayListingItem[] = Array.isArray(res.data?.items)
+        ? res.data.items.map((r: any, idx: number) => ({
+            id: String(r.id || r.itemId || `item-${idx}`),
+            title: String(r.title || "Marketplace Listing"),
+            price: Number(r.price || 0),
+            currency: String(r.currency || currency),
+            condition: String(r.condition || "Pre-owned"),
+            image: r.image || r.imageUrl || null,
+            url: String(r.url || r.itemWebUrl || marketCfg.host),
+            seller: r.seller || null,
+          }))
         : Array.isArray(res.data?.results)
-        ? res.data.results.map((r: any) => ({
-            id: r.itemId,
-            title: r.title,
+        ? res.data.results.map((r: any, idx: number) => ({
+            id: String(r.itemId || `item-${idx}`),
+            title: String(r.title || "Marketplace Listing"),
             price: Number(r.price?.value || 0),
-            condition: r.condition || "Pre-owned",
-            image: r.imageUrl,
-            url: r.itemAffiliateWebUrl || r.itemWebUrl,
+            currency: String(r.price?.currency || currency),
+            condition: String(r.condition || "Pre-owned"),
+            image: r.imageUrl || null,
+            url: String(r.itemAffiliateWebUrl || r.itemWebUrl || marketCfg.host),
+            seller: r.seller || null,
           }))
         : [];
 
-      setEbayItems(rawList);
+      const prices = rawList.map((i) => i.price).filter((p) => p > 0).sort((a, b) => a - b);
+      const med = prices.length ? prices[Math.floor(prices.length / 2)] : 0;
+
+      const enriched = rawList.map((item) => ({
+        ...item,
+        estimatedScore: estimateListingAuthenticityScore(item, med),
+      }));
+
+      setEbayItems(enriched);
       if (res.data?.demo) {
-        setEbayNotice("Showing UK reference listings — tap any item to audit or view live eBay UK.");
+        setEbayNotice(
+          `Showing ${currencyCfg.label} reference listings — select multiple items for Batch Audit or tap Audit Listing.`
+        );
       }
     } catch {
       setEbayItems([]);
-      setEbayNotice("Live Edge Function offline — open eBay UK directly or audit any item above.");
+      setEbayNotice(
+        `Live Edge Function offline — open ${marketCfg.regionLabel} directly or run an AI audit above.`
+      );
     } finally {
       setEbayLoading(false);
+    }
+  };
+
+  const handleRunRangeFinder = () => {
+    const combined = [rangeKeyword.trim(), rangeProductType].filter(Boolean).join(" ");
+    setSearchQuery(combined);
+    handleEbaySearch(combined, true);
+  };
+
+  const medianPrice = useMemo(() => {
+    const valid = ebayItems
+      .map((i) => Number(i.price || 0))
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    return valid.length ? valid[Math.floor(valid.length / 2)] : 0;
+  }, [ebayItems]);
+
+  const displayedEbayItems = useMemo(() => {
+    if (!rangeFilterActive) return ebayItems;
+    const low = Math.min(minAuthScore, maxAuthScore);
+    const high = Math.max(minAuthScore, maxAuthScore);
+    return ebayItems.filter((item) => {
+      const score = item.estimatedScore ?? 650;
+      return score >= low && score <= high;
+    });
+  }, [ebayItems, rangeFilterActive, minAuthScore, maxAuthScore]);
+
+  const selectedItemsList = useMemo(
+    () => displayedEbayItems.filter((item) => selectedIds[item.id]),
+    [displayedEbayItems, selectedIds]
+  );
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleSelectAllDisplayed = () => {
+    if (selectedItemsList.length === displayedEbayItems.length && displayedEbayItems.length > 0) {
+      setSelectedIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      displayedEbayItems.slice(0, 8).forEach((i) => {
+        next[i.id] = true;
+      });
+      setSelectedIds(next);
     }
   };
 
@@ -168,14 +368,6 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
     });
   };
 
-  const medianPrice =
-    ebayItems.length > 0
-      ? [...ebayItems]
-          .map((i) => Number(i.price || 0))
-          .filter((n) => n > 0)
-          .sort((a, b) => a - b)[Math.floor(ebayItems.length / 2)] || 0
-      : 0;
-
   const handleStartScan = async (overrideHint?: string, overridePrice?: number) => {
     const hintToUse = (overrideHint ?? itemHint).trim();
     if (images.length === 0 && !hintToUse && !listingUrl.trim()) {
@@ -184,27 +376,28 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
     }
     setAnalyzing(true);
     setScanError(null);
+    setBatchReports([]);
     setPassStep(1);
     const timer = setInterval(() => setPassStep((p) => (p < 4 ? p + 1 : 4)), 900);
     try {
       const numericPrice =
         overridePrice ?? (askingPrice ? parseFloat(askingPrice) : undefined);
       const marketContext =
-        medianPrice > 0 ? ` [Live eBay UK Median Benchmark: £${medianPrice.toFixed(0)}]` : "";
+        medianPrice > 0
+          ? ` [Live ${marketCfg.regionLabel} Median Benchmark: ${formatMoney(medianPrice, currency)}]`
+          : "";
       const res = await analyzeItemAuthenticity({
         imageBase64: images[0]?.base64 || null,
         mimeType: images[0]?.mime || "image/jpeg",
         images: images.slice(0, 10).map((img) => ({ base64: img.base64, mime: img.mime })),
         itemHint: `${hintToUse || listingUrl.trim()}${marketContext}`,
-        askingPriceGBP: numericPrice,
+        askingPriceLocal: numericPrice,
+        currency,
         engineMode: engine,
       });
       try {
         const prev = JSON.parse(localStorage.getItem("spottherep_vault") || "[]");
-        localStorage.setItem(
-          "spottherep_vault",
-          JSON.stringify([res, ...prev.slice(0, 49)])
-        );
+        localStorage.setItem("spottherep_vault", JSON.stringify([res, ...prev.slice(0, 49)]));
       } catch {}
       setReport(res);
       onDecrementScan();
@@ -216,8 +409,56 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
     }
   };
 
+  const handleBatchAuditSelected = async () => {
+    if (selectedItemsList.length === 0) return;
+    setAnalyzing(true);
+    setScanError(null);
+    setBatchProgress({
+      currentIndex: 0,
+      total: selectedItemsList.length,
+      currentTitle: selectedItemsList[0].title,
+      completedReports: [],
+    });
+
+    const candidates: BatchAuditCandidate[] = selectedItemsList.map((item) => ({
+      id: item.id,
+      title: item.title,
+      askingPriceLocal: item.price,
+      currency,
+      imageUrl: item.image,
+      listingUrl: item.url,
+    }));
+
+    try {
+      const results = await analyzeBatchItems(candidates, {
+        currency,
+        engineMode: engine,
+        onProgress: (prog) => setBatchProgress(prog),
+      });
+
+      if (results.length > 0) {
+        try {
+          const prev = JSON.parse(localStorage.getItem("spottherep_vault") || "[]");
+          localStorage.setItem(
+            "spottherep_vault",
+            JSON.stringify([...results, ...prev].slice(0, 50))
+          );
+        } catch {}
+        setBatchReports(results);
+        setReport(results[0]);
+        onDecrementScan();
+      }
+    } catch (err: any) {
+      setScanError(err.message || "Batch forensic audit failed. Please try again.");
+    } finally {
+      setAnalyzing(false);
+      setBatchProgress(null);
+    }
+  };
+
   const handleReset = () => {
     setReport(null);
+    setBatchReports([]);
     setImages([]);
     setListingUrl("");
     setItemHint("");
@@ -230,21 +471,25 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
   if (report) {
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between bg-white border-2 border-slate-900 rounded-2xl px-4 py-3 shadow-sm">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-900">
-            FORENSIC AUDIT COMPLETE
+        <div className="flex items-center justify-between bg-white border-2 border-slate-950 rounded-2xl px-4 py-3 shadow-[3px_3px_0px_#0f172a]">
+          <span className="text-xs font-black uppercase tracking-wider text-slate-950">
+            {batchReports.length > 1
+              ? `BATCH AUDIT (${batchReports.length} ITEMS)`
+              : "FORENSIC AUDIT COMPLETE"}
           </span>
           <button
             type="button"
             onClick={handleReset}
             style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-            className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border border-slate-900 cursor-pointer"
+            className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-slate-950 cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" /> New Upload & Scan
+            <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" /> New Upload &amp; Scan
           </button>
         </div>
         <ForensicReportCard
           report={report}
+          batchReports={batchReports.length > 1 ? batchReports : undefined}
+          onSelectBatchReport={(nextReport) => setReport(nextReport)}
           uploadedImages={images.map((i) => i.preview)}
           onReset={handleReset}
           onSelectPreset={(preset) => {
@@ -258,12 +503,51 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
 
   return (
     <div className="space-y-4">
-      <section className="bg-white border-2 border-slate-900 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
+      {/* GLOBAL MARKETPLACE & CURRENCY SWITCHER */}
+      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 shadow-[3px_3px_0px_#0f172a] space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-900">
+          <span className="text-xs font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
+            <Globe className="w-4 h-4 text-blue-700 stroke-[2.5]" />
+            GLOBAL MARKETPLACE &amp; CURRENCY
+          </span>
+          <span className="px-2.5 py-0.5 rounded-full bg-blue-100 border border-slate-950 text-slate-950 text-[10px] font-black">
+            {marketCfg.regionLabel} • {currencyCfg.symbol}
+          </span>
+        </div>
+        <div className="grid grid-cols-5 gap-1.5">
+          {SUPPORTED_CURRENCIES.map((c) => {
+            const active = currency === c.code;
+            return (
+              <button
+                key={c.code}
+                type="button"
+                onClick={() => setCurrency(c.code)}
+                style={{
+                  backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
+                  color: active ? "#ffffff" : "#090d16",
+                }}
+                className="py-2 px-1 rounded-xl border-2 border-slate-950 text-center cursor-pointer transition-all"
+              >
+                <p className="text-xs font-black">{c.code}</p>
+                <p
+                  style={{ color: active ? "#dbeafe" : "#334155" }}
+                  className="text-[10px] font-extrabold"
+                >
+                  {c.symbol}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* SCAN LEVEL & AI ENGINE */}
+      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-black uppercase tracking-wider text-slate-950">
             SCAN LEVEL
           </span>
-          <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-xs font-black">
+          <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-800 text-xs font-black">
             {activeLevel.time}
           </span>
         </div>
@@ -278,9 +562,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
                 onClick={() => setScanLevel(lvl.id)}
                 style={{
                   backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
-                  color: active ? "#ffffff" : "#0f172a",
+                  color: active ? "#ffffff" : "#090d16",
                 }}
-                className="p-2.5 sm:p-3 rounded-xl border-2 border-slate-900 text-center cursor-pointer transition-all"
+                className="p-2.5 sm:p-3 rounded-xl border-2 border-slate-950 text-center cursor-pointer transition-all"
               >
                 <Icon className="w-4 h-4 mx-auto mb-1" />
                 <p className="text-[11px] sm:text-xs font-black leading-tight">{lvl.title}</p>
@@ -294,23 +578,23 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
             );
           })}
         </div>
-        <p className="text-xs font-bold text-slate-700">{activeLevel.desc}</p>
+        <p className="text-xs font-bold text-slate-800">{activeLevel.desc}</p>
 
         <div className="border-t border-slate-200 pt-2.5">
           <button
             type="button"
             onClick={() => setEngineOpen(!engineOpen)}
-            style={{ backgroundColor: "#f8fafc", color: "#0f172a" }}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-slate-300 text-xs font-black cursor-pointer"
+            style={{ backgroundColor: "#f8fafc", color: "#090d16" }}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl border-2 border-slate-950 text-xs font-black cursor-pointer"
           >
-            <span className="uppercase tracking-wider text-slate-600">AI ENGINE</span>
-            <span className="flex items-center gap-1.5 text-slate-900">
+            <span className="uppercase tracking-wider text-slate-700">AI ENGINE</span>
+            <span className="flex items-center gap-1.5 text-slate-950">
               {activeEngine.name}
               {engineOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </span>
           </button>
           {engineOpen && (
-            <div className="mt-2 space-y-1.5 bg-slate-100 p-2 rounded-xl border border-slate-300">
+            <div className="mt-2 space-y-1.5 bg-slate-100 p-2 rounded-xl border-2 border-slate-950">
               {ENGINES.map((eng) => (
                 <button
                   key={eng.id}
@@ -321,13 +605,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
                   }}
                   style={{
                     backgroundColor: engine === eng.id ? "#1d4ed8" : "#ffffff",
-                    color: engine === eng.id ? "#ffffff" : "#0f172a",
+                    color: engine === eng.id ? "#ffffff" : "#090d16",
                   }}
-                  className="w-full text-left p-2.5 rounded-lg border border-slate-300 cursor-pointer"
+                  className="w-full text-left p-2.5 rounded-lg border border-slate-950 cursor-pointer"
                 >
                   <p className="text-xs font-black">{eng.name}</p>
                   <p
-                    style={{ color: engine === eng.id ? "#dbeafe" : "#475569" }}
+                    style={{ color: engine === eng.id ? "#dbeafe" : "#334155" }}
                     className="text-[11px] font-semibold mt-0.5"
                   >
                     {eng.desc}
@@ -339,14 +623,15 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
         </div>
       </section>
 
-      <section className="bg-white border-2 border-slate-900 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border-2 border-slate-900">
+      {/* UPLOAD PHOTOS OR PASTE LISTING URL */}
+      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-4">
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border-2 border-slate-950">
           <button
             type="button"
             onClick={() => setInputMode("photos")}
             style={{
               backgroundColor: inputMode === "photos" ? "#1d4ed8" : "#ffffff",
-              color: inputMode === "photos" ? "#ffffff" : "#0f172a",
+              color: inputMode === "photos" ? "#ffffff" : "#090d16",
             }}
             className="py-2.5 px-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
           >
@@ -358,7 +643,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
             onClick={() => setInputMode("url")}
             style={{
               backgroundColor: inputMode === "url" ? "#1d4ed8" : "#ffffff",
-              color: inputMode === "url" ? "#ffffff" : "#0f172a",
+              color: inputMode === "url" ? "#ffffff" : "#090d16",
             }}
             className="py-2.5 px-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
           >
@@ -370,16 +655,16 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
         {inputMode === "photos" ? (
           <div className="space-y-3">
             <label
-              style={{ backgroundColor: "#eff6ff", color: "#0f172a" }}
+              style={{ backgroundColor: "#eff6ff", color: "#090d16" }}
               className="flex flex-col items-center justify-center p-5 rounded-xl border-2 border-dashed border-blue-700 cursor-pointer text-center"
             >
               <div
                 style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                className="w-11 h-11 rounded-full flex items-center justify-center mb-2 shadow-sm"
+                className="w-11 h-11 rounded-full flex items-center justify-center mb-2 border-2 border-slate-950"
               >
                 <Camera className="w-5 h-5" />
               </div>
-              <p className="text-sm font-black text-slate-900">
+              <p className="text-sm font-black text-slate-950">
                 Tap to Upload Up to 20 Listing Photos
               </p>
               <p className="text-xs font-bold text-slate-700 mt-1">
@@ -401,13 +686,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
                     <img
                       src={img.preview}
                       alt={`Evidence ${idx + 1}`}
-                      className="w-full h-16 object-cover rounded-lg border-2 border-slate-900"
+                      className="w-full h-16 object-cover rounded-lg border-2 border-slate-950"
                     />
                     <button
                       type="button"
                       onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
                       style={{ backgroundColor: "#b91c1c", color: "#ffffff" }}
-                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full flex items-center justify-center border border-slate-900 cursor-pointer"
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full flex items-center justify-center border border-slate-950 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -421,8 +706,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
             type="url"
             value={listingUrl}
             onChange={(e) => handleUrlChange(e.target.value)}
-            placeholder="https://www.ebay.co.uk/itm/... or Vinted / Depop link"
-            className="w-full px-3.5 py-3 rounded-xl bg-white text-slate-900 placeholder-slate-500 font-bold text-sm border-2 border-slate-900"
+            placeholder={`${marketCfg.host}/itm/... or Vinted / Depop link`}
+            className="w-full px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
           />
         )}
 
@@ -432,19 +717,19 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
             value={itemHint}
             onChange={(e) => setItemHint(e.target.value)}
             placeholder="Item name (e.g. Nike Dunk Low Panda)"
-            className="sm:col-span-2 px-3.5 py-3 rounded-xl bg-white text-slate-900 placeholder-slate-500 font-bold text-sm border-2 border-slate-900"
+            className="sm:col-span-2 px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
           />
           <input
             type="number"
             value={askingPrice}
             onChange={(e) => setAskingPrice(e.target.value)}
-            placeholder="Asking £ (GBP)"
-            className="px-3.5 py-3 rounded-xl bg-white text-slate-900 placeholder-slate-500 font-bold text-sm border-2 border-slate-900"
+            placeholder={`Asking (${currencyCfg.symbol})`}
+            className="px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
           />
         </div>
 
         <div className="space-y-1.5">
-          <p className="text-[11px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1">
+          <p className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5 text-blue-700" /> Quick-Test Listing Samples
           </p>
           <div className="flex flex-wrap gap-1.5">
@@ -456,9 +741,10 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
                   setItemHint(demo.hint);
                   setAskingPrice(String(demo.price));
                 }}
-                style={{ backgroundColor: "#f1f5f9", color: "#0f172a" }}
-                className="px-2.5 py-1 rounded-lg border border-slate-400 text-[11px] font-extrabold cursor-pointer"
+                style={{ backgroundColor: "#f1f5f9", color: "#090d16" }}
+                className="px-2.5 py-1 rounded-lg border border-slate-950 text-[11px] font-extrabold cursor-pointer"
               >
+                {currencyCfg.symbol}
                 {demo.label}
               </button>
             ))}
@@ -474,50 +760,214 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
         {analyzing ? (
           <div
             style={{ backgroundColor: "#0f172a", color: "#ffffff" }}
-            className="p-5 rounded-xl text-center space-y-2"
+            className="p-5 rounded-xl text-center space-y-2 border-2 border-slate-950"
           >
             <Loader2 className="w-6 h-6 animate-spin mx-auto text-emerald-400" />
-            <p className="text-sm font-black">
-              {passStep === 1
-                ? "Inspecting logo typography & alignment..."
-                : passStep === 2
-                ? "Checking stitching density & material weave..."
-                : passStep === 3
-                ? "Verifying serial & care tag kerning..."
-                : "Benchmarking UK fair market value..."}
-            </p>
-            <p className="text-[11px] font-extrabold uppercase tracking-widest text-emerald-400">
-              {passStep} / 4 FORENSIC PASS
-            </p>
+            {batchProgress ? (
+              <>
+                <p className="text-sm font-black">
+                  Auditing Item {batchProgress.currentIndex + 1} of {batchProgress.total}...
+                </p>
+                <p className="text-xs font-bold text-slate-300 truncate px-2">
+                  {batchProgress.currentTitle}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-black">
+                  {passStep === 1
+                    ? "Inspecting logo typography & alignment..."
+                    : passStep === 2
+                    ? "Checking stitching density & material weave..."
+                    : passStep === 3
+                    ? "Verifying serial & care tag kerning..."
+                    : `Benchmarking ${currencyCfg.label} fair market value...`}
+                </p>
+                <p className="text-[11px] font-extrabold uppercase tracking-widest text-emerald-400">
+                  {passStep} / 4 FORENSIC PASS
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <button
             type="button"
             onClick={() => handleStartScan()}
             style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-            className="w-full py-3.5 rounded-xl font-black text-sm uppercase tracking-wider border-2 border-slate-900 shadow-sm cursor-pointer"
+            className="w-full py-3.5 rounded-xl font-black text-sm uppercase tracking-wider border-2 border-slate-950 shadow-[2px_2px_0px_#0f172a] cursor-pointer"
           >
             Run AI Authenticity Check ({scansRemaining} Left)
           </button>
         )}
       </section>
 
-      <section className="bg-white border-2 border-slate-900 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
+      {/* AUTHENTICITY SCORE RANGE FINDER (0 - 1000) */}
+      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3">
+        <button
+          type="button"
+          onClick={() => setRangeFinderOpen(!rangeFinderOpen)}
+          className="w-full flex items-center justify-between text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-blue-700 stroke-[2.5]" />
+            <div>
+              <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-950">
+                AUTHENTICITY SCORE RANGE FINDER (0–1000)
+              </h2>
+              <p className="text-[11px] font-bold text-slate-700">
+                Pick a product type + target Authenticity Index band to filter listings.
+              </p>
+            </div>
+          </div>
+          {rangeFinderOpen ? (
+            <ChevronUp className="w-4 h-4 text-slate-950 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-950 shrink-0" />
+          )}
+        </button>
+
+        {rangeFinderOpen && (
+          <div className="pt-2 border-t-2 border-slate-200 space-y-3">
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                1. PRODUCT CATEGORY
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {PRODUCT_TYPE_PRESETS.map((ptype) => {
+                  const active = rangeProductType === ptype;
+                  return (
+                    <button
+                      key={ptype}
+                      type="button"
+                      onClick={() => setRangeProductType(ptype)}
+                      style={{
+                        backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
+                        color: active ? "#ffffff" : "#090d16",
+                      }}
+                      className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
+                    >
+                      {ptype}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                2. TARGET AUTHENTICITY SCORE BAND ({minAuthScore} – {maxAuthScore})
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SCORE_BAND_PRESETS.map((band) => {
+                  const active = minAuthScore === band.min && maxAuthScore === band.max;
+                  return (
+                    <button
+                      key={band.label}
+                      type="button"
+                      onClick={() => {
+                        setMinAuthScore(band.min);
+                        setMaxAuthScore(band.max);
+                      }}
+                      style={{
+                        backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
+                        color: active ? "#ffffff" : "#090d16",
+                      }}
+                      className="px-2.5 py-2 rounded-xl text-[11px] font-black border border-slate-950 text-left cursor-pointer"
+                    >
+                      {band.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-slate-700 mb-1">
+                    Min Score (0–1000)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={minAuthScore}
+                    onChange={(e) =>
+                      setMinAuthScore(Math.max(0, Math.min(1000, Number(e.target.value) || 0)))
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-white border-2 border-slate-950 text-xs font-black text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-slate-700 mb-1">
+                    Max Score (0–1000)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={maxAuthScore}
+                    onChange={(e) =>
+                      setMaxAuthScore(Math.max(0, Math.min(1000, Number(e.target.value) || 0)))
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-white border-2 border-slate-950 text-xs font-black text-slate-950"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={rangeKeyword}
+                onChange={(e) => setRangeKeyword(e.target.value)}
+                placeholder="Optional brand/model (e.g. Jordan 1, Rolex, Prada)"
+                className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-white border-2 border-slate-950 text-xs font-bold text-slate-950"
+              />
+              <button
+                type="button"
+                onClick={handleRunRangeFinder}
+                style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
+                className="px-4 py-2.5 rounded-xl text-xs font-black border-2 border-slate-950 shrink-0 cursor-pointer"
+              >
+                Find Matches
+              </button>
+            </div>
+
+            {rangeFilterActive && (
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-blue-50 border border-slate-950 text-xs font-black text-slate-950">
+                <span>
+                  Active Band: {minAuthScore}–{maxAuthScore} / 1000
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRangeFilterActive(false)}
+                  className="text-blue-800 underline cursor-pointer"
+                >
+                  Clear Filter
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* LIVE GLOBAL MARKETPLACE SEARCH + MULTI-SELECT BATCH AUDIT */}
+      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-black uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
-            <Search className="w-4 h-4 stroke-[2.5] text-blue-700" /> LIVE EBAY UK SEARCH
+          <h2 className="text-sm font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
+            <Search className="w-4 h-4 stroke-[2.5] text-blue-700" /> LIVE {marketCfg.regionLabel.toUpperCase()} SEARCH
           </h2>
           <span
             style={{ backgroundColor: "#065f46", color: "#ffffff" }}
             className="px-2.5 py-1 rounded-full text-[10px] font-black tracking-wide"
           >
-            EBAY_GB LIVE
+            {marketCfg.ebayId} LIVE
           </span>
         </div>
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            setRangeFilterActive(false);
             handleEbaySearch();
           }}
           className="flex gap-2"
@@ -526,14 +976,14 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search eBay UK (e.g. Prada bag, Dunk Low)..."
-            className="flex-1 min-w-0 px-3.5 py-3 rounded-xl bg-white text-slate-900 placeholder-slate-500 font-bold text-sm border-2 border-slate-900"
+            placeholder={`Search ${marketCfg.regionLabel} (e.g. Prada bag, Dunk Low)...`}
+            className="flex-1 min-w-0 px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
           />
           <button
             type="submit"
             disabled={ebayLoading}
             style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-            className="px-4 py-3 rounded-xl font-black text-sm border-2 border-slate-900 shrink-0 cursor-pointer"
+            className="px-4 py-3 rounded-xl font-black text-sm border-2 border-slate-950 shrink-0 cursor-pointer"
           >
             {ebayLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Search"}
           </button>
@@ -547,9 +997,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
               onClick={() => setSelectedCategory(cat)}
               style={{
                 backgroundColor: selectedCategory === cat ? "#1d4ed8" : "#f1f5f9",
-                color: selectedCategory === cat ? "#ffffff" : "#0f172a",
+                color: selectedCategory === cat ? "#ffffff" : "#090d16",
               }}
-              className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-900 cursor-pointer"
+              className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
             >
               {cat}
             </button>
@@ -562,9 +1012,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
                 onClick={() => setSelectedBrand(brand)}
                 style={{
                   backgroundColor: selectedBrand === brand ? "#1d4ed8" : "#f1f5f9",
-                  color: selectedBrand === brand ? "#ffffff" : "#0f172a",
+                  color: selectedBrand === brand ? "#ffffff" : "#090d16",
                 }}
-                className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-900 cursor-pointer"
+                className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
               >
                 {brand}
               </button>
@@ -577,9 +1027,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
               onClick={() => setSelectedCondition(cond)}
               style={{
                 backgroundColor: selectedCondition === cond ? "#1d4ed8" : "#f1f5f9",
-                color: selectedCondition === cond ? "#ffffff" : "#0f172a",
+                color: selectedCondition === cond ? "#ffffff" : "#090d16",
               }}
-              className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-900 cursor-pointer"
+              className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
             >
               {cond}
             </button>
@@ -588,8 +1038,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
             aria-label="Sort eBay listings"
-            style={{ backgroundColor: "#f1f5f9", color: "#0f172a" }}
-            className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-900"
+            style={{ backgroundColor: "#f1f5f9", color: "#090d16" }}
+            className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950"
           >
             <option value="bestMatch">Sort: Best Match</option>
             <option value="price">Price: Lowest First</option>
@@ -599,65 +1049,154 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
         </div>
 
         {medianPrice > 0 && (
-          <div className="p-3 rounded-xl bg-blue-50 border border-slate-900 flex items-center justify-between text-xs font-black text-slate-900">
-            <span>UK Search Median: £{medianPrice.toFixed(0)}</span>
-            <span className="text-blue-700">{ebayItems.length} Listings</span>
+          <div className="p-3 rounded-xl bg-blue-50 border-2 border-slate-950 flex items-center justify-between gap-2 text-xs font-black text-slate-950">
+            <span>
+              {marketCfg.regionLabel} Median: {formatMoney(medianPrice, currency)}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleSelectAllDisplayed}
+                className="underline text-blue-800 cursor-pointer"
+              >
+                {selectedItemsList.length > 0 ? "Clear Selection" : "Select All"}
+              </button>
+              <span className="text-blue-800">{displayedEbayItems.length} Shown</span>
+            </div>
+          </div>
+        )}
+
+        {/* BATCH AUDIT ACTION BAR */}
+        {selectedItemsList.length > 0 && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border-2 border-slate-950 flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-black text-slate-950">
+                {selectedItemsList.length} Item{selectedItemsList.length > 1 ? "s" : ""} Selected
+              </p>
+              <p className="text-[11px] font-bold text-slate-700">
+                Audits all selected listings &amp; saves every report to My Vault
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={analyzing}
+              onClick={handleBatchAuditSelected}
+              style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-slate-950 shrink-0 cursor-pointer"
+            >
+              <Layers className="w-4 h-4" />
+              Batch Audit ({selectedItemsList.length})
+            </button>
           </div>
         )}
 
         {ebayNotice && (
-          <div className="p-3 rounded-xl bg-amber-50 border-2 border-amber-600 text-slate-900 text-xs font-bold flex items-center justify-between gap-2">
+          <div className="p-3 rounded-xl bg-amber-50 border-2 border-amber-600 text-slate-950 text-xs font-bold flex items-center justify-between gap-2">
             <span className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0" />
               {ebayNotice}
             </span>
             <a
-              href={`https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(
+              href={`${marketCfg.host}/sch/i.html?_nkw=${encodeURIComponent(
                 searchQuery || "designer"
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline font-black text-blue-700 shrink-0"
+              className="underline font-black text-blue-800 shrink-0"
             >
-              eBay UK ↗
+              {marketCfg.regionLabel} ↗
             </a>
           </div>
         )}
 
-        {ebayItems.length > 0 && (
+        {displayedEbayItems.length > 0 && (
           <div className="grid grid-cols-2 gap-2.5">
-            {ebayItems.map((item) => {
+            {displayedEbayItems.map((item) => {
               const price = Number(item.price || 0);
               const suspicious = medianPrice > 0 && price < medianPrice * 0.55;
+              const isSelected = !!selectedIds[item.id];
+              const estScore = item.estimatedScore ?? 680;
               return (
                 <div
                   key={item.id}
-                  className="border-2 border-slate-900 rounded-xl overflow-hidden bg-white flex flex-col justify-between"
+                  className={`border-2 rounded-xl overflow-hidden bg-white flex flex-col justify-between transition-all ${
+                    isSelected
+                      ? "border-blue-700 ring-2 ring-blue-700"
+                      : "border-slate-950"
+                  }`}
                 >
                   <div>
-                    <img
-                      src={item.image || "https://via.placeholder.com/200?text=eBay+UK"}
-                      alt={item.title}
-                      className="w-full h-32 object-cover border-b border-slate-300"
-                    />
+                    <div className="relative">
+                      <img
+                        src={
+                          item.image ||
+                          `https://placehold.co/300x220/f1f5f9/0f172a?text=${encodeURIComponent(
+                            marketCfg.regionLabel
+                          )}`
+                        }
+                        alt={item.title}
+                        className="w-full h-32 object-cover border-b border-slate-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectItem(item.id)}
+                        aria-label={`Select ${item.title} for batch audit`}
+                        style={{
+                          backgroundColor: isSelected ? "#1d4ed8" : "#ffffff",
+                          color: isSelected ? "#ffffff" : "#090d16",
+                        }}
+                        className="absolute top-2 left-2 p-1.5 rounded-lg border-2 border-slate-950 shadow-sm cursor-pointer"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
+                      <span
+                        className={`absolute bottom-2 right-2 px-2 py-0.5 rounded-md border border-slate-950 text-[10px] font-black ${
+                          estScore >= 750
+                            ? "bg-emerald-200 text-slate-950"
+                            : estScore >= 450
+                            ? "bg-amber-200 text-slate-950"
+                            : "bg-rose-200 text-slate-950"
+                        }`}
+                      >
+                        Index ~{estScore}
+                      </span>
+                    </div>
+
                     <div className="p-2.5 space-y-1">
                       <div className="flex items-center justify-between gap-1">
                         <span
                           style={{ backgroundColor: "#0f172a", color: "#ffffff" }}
-                          className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase"
+                          className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase truncate"
                         >
                           {item.condition}
                         </span>
                         {suspicious && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-300 text-slate-900 text-[9px] font-black">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 text-[9px] font-black shrink-0">
                             LOW PRICE
                           </span>
                         )}
                       </div>
-                      <p className="text-xs font-extrabold text-slate-900 line-clamp-2">
+                      <p className="text-xs font-extrabold text-slate-950 line-clamp-2">
                         {item.title}
                       </p>
-                      <p className="text-sm font-black text-slate-900">£{price.toFixed(2)}</p>
+                      <p className="text-sm font-black text-slate-950">
+                        {formatMoney(price, currency)}
+                      </p>
+                      {item.seller?.username && (
+                        <p className="text-[10px] font-bold text-slate-700 flex items-center gap-1 truncate">
+                          <Star className="w-3 h-3 text-amber-600 shrink-0" />
+                          <span>
+                            {item.seller.username}
+                            {item.seller.feedbackPercentage
+                              ? ` (${item.seller.feedbackPercentage}%)`
+                              : ""}
+                          </span>
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="p-2.5 pt-0 flex gap-1.5">
@@ -665,7 +1204,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
                       type="button"
                       onClick={() => handleStartScan(item.title, price)}
                       style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                      className="flex-1 py-1.5 rounded-lg text-[11px] font-black cursor-pointer"
+                      className="flex-1 py-1.5 rounded-lg text-[11px] font-black border border-slate-950 cursor-pointer"
                     >
                       Audit Listing
                     </button>
@@ -673,8 +1212,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({ scansRemaining, onDecrem
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label="Open on eBay"
-                      className="p-1.5 rounded-lg border border-slate-900 text-slate-900"
+                      aria-label={`Open on ${marketCfg.regionLabel}`}
+                      className="p-1.5 rounded-lg border border-slate-950 text-slate-950 bg-white hover:bg-slate-100"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
