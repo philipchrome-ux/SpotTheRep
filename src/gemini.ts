@@ -2,6 +2,111 @@ import { GoogleGenerativeAI, SchemaType } from "@google/generative-ai";
 
 export type EngineMode = "flash" | "forensic" | "claude" | "consensus";
 
+export type CurrencyCode = "GBP" | "USD" | "EUR" | "AUD" | "CAD";
+
+export type MarketplaceId =
+  | "EBAY_GB"
+  | "EBAY_US"
+  | "EBAY_DE"
+  | "EBAY_AU"
+  | "EBAY_CA";
+
+export interface CurrencyConfig {
+  code: CurrencyCode;
+  symbol: string;
+  label: string;
+  regionName: string;
+  marketplace: MarketplaceId;
+  ebayDomain: string;
+  rateFromGBP: number;
+}
+
+export const SUPPORTED_CURRENCIES: Record<CurrencyCode, CurrencyConfig> = {
+  GBP: {
+    code: "GBP",
+    symbol: "£",
+    label: "UK (£ GBP)",
+    regionName: "UK",
+    marketplace: "EBAY_GB",
+    ebayDomain: "https://www.ebay.co.uk",
+    rateFromGBP: 1,
+  },
+  USD: {
+    code: "USD",
+    symbol: "$",
+    label: "US ($ USD)",
+    regionName: "US",
+    marketplace: "EBAY_US",
+    ebayDomain: "https://www.ebay.com",
+    rateFromGBP: 1.28,
+  },
+  EUR: {
+    code: "EUR",
+    symbol: "€",
+    label: "EU (€ EUR)",
+    regionName: "EU",
+    marketplace: "EBAY_DE",
+    ebayDomain: "https://www.ebay.de",
+    rateFromGBP: 1.17,
+  },
+  AUD: {
+    code: "AUD",
+    symbol: "A$",
+    label: "AU (A$ AUD)",
+    regionName: "Australia",
+    marketplace: "EBAY_AU",
+    ebayDomain: "https://www.ebay.com.au",
+    rateFromGBP: 1.95,
+  },
+  CAD: {
+    code: "CAD",
+    symbol: "C$",
+    label: "CA (C$ CAD)",
+    regionName: "Canada",
+    marketplace: "EBAY_CA",
+    ebayDomain: "https://www.ebay.ca",
+    rateFromGBP: 1.78,
+  },
+};
+
+export function getCurrencyConfig(code?: string): CurrencyConfig {
+  if (code && code in SUPPORTED_CURRENCIES) {
+    return SUPPORTED_CURRENCIES[code as CurrencyCode];
+  }
+  return SUPPORTED_CURRENCIES.GBP;
+}
+
+export function convertFromGBP(
+  amountGBP: number,
+  targetCurrency: CurrencyCode = "GBP"
+): number {
+  const cfg = getCurrencyConfig(targetCurrency);
+  return Math.round(amountGBP * cfg.rateFromGBP * 100) / 100;
+}
+
+export function convertToGBP(
+  amountLocal: number,
+  sourceCurrency: CurrencyCode = "GBP"
+): number {
+  const cfg = getCurrencyConfig(sourceCurrency);
+  if (!cfg.rateFromGBP) return amountLocal;
+  return Math.round((amountLocal / cfg.rateFromGBP) * 100) / 100;
+}
+
+export function formatMoney(
+  amount: number | undefined | null,
+  currency: CurrencyCode = "GBP",
+  decimals = 0
+): string {
+  if (typeof amount !== "number" || Number.isNaN(amount)) return "";
+  const cfg = getCurrencyConfig(currency);
+  const formatted = amount.toLocaleString("en-GB", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return `${cfg.symbol}${formatted}`;
+}
+
 export interface ForensicComponentCheck {
   component: string;
   status: "Pass" | "Warning" | "Fail";
@@ -12,6 +117,7 @@ export interface SoldCompItem {
   title: string;
   condition: string;
   soldPriceGBP: number;
+  soldPriceLocal?: number;
   dateLabel: string;
 }
 
@@ -22,6 +128,15 @@ export interface ForensicResult {
   confidenceScore: number;
   authenticityScore: number;
   summary: string;
+  currency?: CurrencyCode;
+  marketplaceLabel?: string;
+  askingPriceLocal?: number;
+  fairMarketValueLocal?: number;
+  rrpLocal?: number;
+  secondhandLowLocal?: number;
+  secondhandHighLocal?: number;
+  negotiationOfferLocal?: number;
+  resaleProfitEstimateLocal?: number;
   fairMarketValueGBP?: number;
   rrpGBP?: number;
   secondhandLowGBP?: number;
@@ -47,7 +162,29 @@ export interface AnalyzeItemInput {
   images?: { base64: string; mime: string }[];
   itemHint?: string;
   askingPriceGBP?: number;
+  askingPriceLocal?: number;
+  currency?: CurrencyCode;
+  marketplaceLabel?: string;
   engineMode?: EngineMode;
+}
+
+export interface BatchAuditCandidate {
+  id?: string;
+  title: string;
+  price?: number;
+  currency?: CurrencyCode;
+  condition?: string;
+  image?: string | null;
+  imageBase64?: string | null;
+  mimeType?: string;
+  marketplaceLabel?: string;
+}
+
+export interface BatchProgressUpdate {
+  completed: number;
+  total: number;
+  currentTitle: string;
+  latestResult?: ForensicResult;
 }
 
 const API_KEY =
@@ -154,21 +291,21 @@ async function runGeminiAttempt(
             type: SchemaType.STRING,
             description: "Concise 2-3 sentence executive forensic assessment explaining the verdict.",
           },
-          fairMarketValueGBP: {
+          fairMarketValueLocal: {
             type: SchemaType.NUMBER,
-            description: "Estimated UK secondary market fair value in GBP (£).",
+            description: "Estimated secondary market fair value in the requested local currency.",
           },
-          rrpGBP: {
+          rrpLocal: {
             type: SchemaType.NUMBER,
-            description: "Original retail price (RRP) in GBP (£).",
+            description: "Original retail price (RRP) in the requested local currency.",
           },
-          secondhandLowGBP: {
+          secondhandLowLocal: {
             type: SchemaType.NUMBER,
-            description: "Typical UK secondhand market low price in GBP (£).",
+            description: "Typical secondhand market low price in the requested local currency.",
           },
-          secondhandHighGBP: {
+          secondhandHighLocal: {
             type: SchemaType.NUMBER,
-            description: "Typical UK secondhand market high price in GBP (£).",
+            description: "Typical secondhand market high price in the requested local currency.",
           },
           valueForMoneyScore: {
             type: SchemaType.NUMBER,
@@ -177,7 +314,7 @@ async function runGeminiAttempt(
           sixMonthTrend: {
             type: SchemaType.ARRAY,
             items: { type: SchemaType.NUMBER },
-            description: "6 monthly UK resale price points in GBP (£) over the past 6 months.",
+            description: "6 monthly resale price points in the requested local currency over the past 6 months.",
           },
           recentSoldComps: {
             type: SchemaType.ARRAY,
@@ -186,16 +323,16 @@ async function runGeminiAttempt(
               properties: {
                 title: { type: SchemaType.STRING },
                 condition: { type: SchemaType.STRING },
-                soldPriceGBP: { type: SchemaType.NUMBER },
+                soldPriceLocal: { type: SchemaType.NUMBER },
                 dateLabel: { type: SchemaType.STRING },
               },
-              required: ["title", "condition", "soldPriceGBP", "dateLabel"],
+              required: ["title", "condition", "soldPriceLocal", "dateLabel"],
             },
-            description: "3 realistic UK secondary market sold comparable listings in GBP.",
+            description: "3 realistic secondary market sold comparable listings in the requested local currency.",
           },
           priceAnomalyWarning: {
             type: SchemaType.STRING,
-            description: "Empty string if asking price aligns with UK market value, or warning if suspiciously underpriced.",
+            description: "Empty string if asking price aligns with market value, or warning if suspiciously underpriced.",
           },
           stockPhotoStatus: {
             type: SchemaType.STRING,
@@ -205,17 +342,17 @@ async function runGeminiAttempt(
             type: SchemaType.STRING,
             description: "Short risk assessment of listing presentation, photo angles, and seller transparency.",
           },
-          negotiationOfferGBP: {
+          negotiationOfferLocal: {
             type: SchemaType.NUMBER,
-            description: "Recommended smart buyer counter-offer in GBP based on UK sold comps.",
+            description: "Recommended smart buyer counter-offer in the requested local currency based on sold comps.",
           },
           negotiationMessage: {
             type: SchemaType.STRING,
             description: "Polite, ready-to-send eBay/Vinted buyer counter-offer message citing market value.",
           },
-          resaleProfitEstimateGBP: {
+          resaleProfitEstimateLocal: {
             type: SchemaType.NUMBER,
-            description: "Estimated net resale flip profit in GBP if bought at recommended offer price.",
+            description: "Estimated net resale flip profit in the requested local currency if bought at recommended offer price.",
           },
           passedChecks: {
             type: SchemaType.ARRAY,
@@ -256,19 +393,19 @@ async function runGeminiAttempt(
           "confidenceScore",
           "authenticityScore",
           "summary",
-          "fairMarketValueGBP",
-          "rrpGBP",
-          "secondhandLowGBP",
-          "secondhandHighGBP",
+          "fairMarketValueLocal",
+          "rrpLocal",
+          "secondhandLowLocal",
+          "secondhandHighLocal",
           "valueForMoneyScore",
           "sixMonthTrend",
           "recentSoldComps",
           "priceAnomalyWarning",
           "stockPhotoStatus",
           "sellerRiskNote",
-          "negotiationOfferGBP",
+          "negotiationOfferLocal",
           "negotiationMessage",
-          "resaleProfitEstimateGBP",
+          "resaleProfitEstimateLocal",
           "passedChecks",
           "redFlags",
           "componentBreakdown",
@@ -298,6 +435,9 @@ export async function analyzeItemAuthenticity(
     images = [],
     itemHint = "",
     askingPriceGBP,
+    askingPriceLocal,
+    currency = "GBP",
+    marketplaceLabel,
     engineMode = "forensic",
   } = input;
 
@@ -306,6 +446,14 @@ export async function analyzeItemAuthenticity(
       "Missing VITE_GEMINI_API_KEY in environment variables. Add it in Vercel Project Settings."
     );
   }
+
+  const currencyCfg = getCurrencyConfig(currency);
+  const effectiveLocalPrice =
+    typeof askingPriceLocal === "number"
+      ? askingPriceLocal
+      : typeof askingPriceGBP === "number"
+      ? convertFromGBP(askingPriceGBP, currencyCfg.code)
+      : undefined;
 
   const genAI = new GoogleGenerativeAI(API_KEY);
 
@@ -320,12 +468,13 @@ export async function analyzeItemAuthenticity(
     rawImageList.map((img) => compressImageBase64(img.base64, img.mime || "image/jpeg"))
   );
 
-  const prompt = `You are SpotTheRep, an expert luxury, watch, lighter, sneaker, and streetwear forensic authentication AI serving the UK resale market.
+  const prompt = `You are SpotTheRep, an expert luxury, watch, lighter, sneaker, and streetwear forensic authentication AI serving global resale marketplaces.
+Target marketplace & currency: ${currencyCfg.regionName} (${currencyCfg.code} ${currencyCfg.symbol}).
 Analyze the submitted item across all ${compressedImages.length} attached photo(s) ${
     itemHint ? `(User hint / listing title: "${itemHint}")` : ""
   } ${
-    typeof askingPriceGBP === "number"
-      ? `(Seller asking price: £${askingPriceGBP} GBP)`
+    typeof effectiveLocalPrice === "number"
+      ? `(Seller asking price: ${currencyCfg.symbol}${effectiveLocalPrice} ${currencyCfg.code})`
       : ""
   }.
 Audit mode: ${engineMode.toUpperCase()}.
@@ -334,10 +483,10 @@ Evaluate thoroughly:
 1. Logo typography, font weight, kerning, and emblem alignment across every angle.
 2. Inner wash/care tags, CLG/Certilogo codes, serial stamps, date codes, and hangtag attachment methods.
 3. Stitching density, seam symmetry, hardware engraving, and material weave/grain.
-4. UK retail price (RRP), UK secondhand market range (low–high GBP), 6-month trend points, 3 realistic UK sold comps, value-for-money score (1-10), smart buyer counter-offer (£ GBP), ready-to-send polite negotiation message, and estimated flip profit (£ GBP).
+4. ${currencyCfg.regionName} retail price (RRP in ${currencyCfg.code}), ${currencyCfg.regionName} secondhand market range (low–high in ${currencyCfg.code}), 6-month trend points in ${currencyCfg.code}, 3 realistic ${currencyCfg.regionName} sold comps in ${currencyCfg.code}, value-for-money score (1-10), smart buyer counter-offer (${currencyCfg.symbol}${currencyCfg.code}), ready-to-send polite negotiation message, and estimated flip profit (${currencyCfg.symbol}${currencyCfg.code}).
 5. Photo origin check (authentic handheld seller photos vs stock/studio photos) and seller risk notes.
 
-Return strictly valid JSON matching the schema.`;
+Return strictly valid JSON matching the schema. All monetary numbers must be denominated in ${currencyCfg.code} (${currencyCfg.symbol}).`;
 
   const parts: any[] = [{ text: prompt }];
   for (const img of compressedImages) {
@@ -351,7 +500,6 @@ Return strictly valid JSON matching the schema.`;
     }
   }
 
-  // Use active, fast Gemini production models with automatic fallback
   const modelsToTry =
     engineMode === "forensic" || engineMode === "consensus"
       ? ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
@@ -378,6 +526,36 @@ Return strictly valid JSON matching the schema.`;
 
   const parsed = JSON.parse(rawText);
 
+  const fmvLocal = parsed.fairMarketValueLocal
+    ? Number(parsed.fairMarketValueLocal)
+    : undefined;
+  const rrpLocal = parsed.rrpLocal ? Number(parsed.rrpLocal) : undefined;
+  const lowLocal = parsed.secondhandLowLocal
+    ? Number(parsed.secondhandLowLocal)
+    : undefined;
+  const highLocal = parsed.secondhandHighLocal
+    ? Number(parsed.secondhandHighLocal)
+    : undefined;
+  const offerLocal = parsed.negotiationOfferLocal
+    ? Number(parsed.negotiationOfferLocal)
+    : undefined;
+  const profitLocal = parsed.resaleProfitEstimateLocal
+    ? Number(parsed.resaleProfitEstimateLocal)
+    : undefined;
+
+  const soldComps: SoldCompItem[] = Array.isArray(parsed.recentSoldComps)
+    ? parsed.recentSoldComps.map((c: any) => {
+        const localVal = Number(c.soldPriceLocal ?? c.soldPriceGBP ?? 0);
+        return {
+          title: String(c.title || ""),
+          condition: String(c.condition || "Pre-owned"),
+          soldPriceLocal: localVal,
+          soldPriceGBP: convertToGBP(localVal, currencyCfg.code),
+          dateLabel: String(c.dateLabel || "Recently sold"),
+        };
+      })
+    : [];
+
   return {
     caseId: generateCaseId(),
     identifiedItemName: parsed.identifiedItemName || itemHint || "Inspected Item",
@@ -385,35 +563,38 @@ Return strictly valid JSON matching the schema.`;
     confidenceScore: Number(parsed.confidenceScore ?? 75),
     authenticityScore: Number(parsed.authenticityScore ?? 500),
     summary: parsed.summary || "Forensic inspection completed.",
-    fairMarketValueGBP: parsed.fairMarketValueGBP
-      ? Number(parsed.fairMarketValueGBP)
-      : undefined,
-    rrpGBP: parsed.rrpGBP ? Number(parsed.rrpGBP) : undefined,
-    secondhandLowGBP: parsed.secondhandLowGBP
-      ? Number(parsed.secondhandLowGBP)
-      : undefined,
-    secondhandHighGBP: parsed.secondhandHighGBP
-      ? Number(parsed.secondhandHighGBP)
-      : undefined,
+    currency: currencyCfg.code,
+    marketplaceLabel: marketplaceLabel || `eBay ${currencyCfg.regionName}`,
+    askingPriceLocal: effectiveLocalPrice,
+    fairMarketValueLocal: fmvLocal,
+    rrpLocal,
+    secondhandLowLocal: lowLocal,
+    secondhandHighLocal: highLocal,
+    negotiationOfferLocal: offerLocal,
+    resaleProfitEstimateLocal: profitLocal,
+    fairMarketValueGBP:
+      typeof fmvLocal === "number" ? convertToGBP(fmvLocal, currencyCfg.code) : undefined,
+    rrpGBP:
+      typeof rrpLocal === "number" ? convertToGBP(rrpLocal, currencyCfg.code) : undefined,
+    secondhandLowGBP:
+      typeof lowLocal === "number" ? convertToGBP(lowLocal, currencyCfg.code) : undefined,
+    secondhandHighGBP:
+      typeof highLocal === "number" ? convertToGBP(highLocal, currencyCfg.code) : undefined,
+    negotiationOfferGBP:
+      typeof offerLocal === "number" ? convertToGBP(offerLocal, currencyCfg.code) : undefined,
+    resaleProfitEstimateGBP:
+      typeof profitLocal === "number" ? convertToGBP(profitLocal, currencyCfg.code) : undefined,
     valueForMoneyScore: parsed.valueForMoneyScore
       ? Number(parsed.valueForMoneyScore)
       : undefined,
     sixMonthTrend: Array.isArray(parsed.sixMonthTrend)
       ? parsed.sixMonthTrend.map(Number)
       : undefined,
-    recentSoldComps: Array.isArray(parsed.recentSoldComps)
-      ? parsed.recentSoldComps
-      : [],
+    recentSoldComps: soldComps,
     priceAnomalyWarning: parsed.priceAnomalyWarning?.trim() || undefined,
     stockPhotoStatus: parsed.stockPhotoStatus?.trim() || undefined,
     sellerRiskNote: parsed.sellerRiskNote?.trim() || undefined,
-    negotiationOfferGBP: parsed.negotiationOfferGBP
-      ? Number(parsed.negotiationOfferGBP)
-      : undefined,
     negotiationMessage: parsed.negotiationMessage?.trim() || undefined,
-    resaleProfitEstimateGBP: parsed.resaleProfitEstimateGBP
-      ? Number(parsed.resaleProfitEstimateGBP)
-      : undefined,
     passedChecks: Array.isArray(parsed.passedChecks) ? parsed.passedChecks : [],
     redFlags: Array.isArray(parsed.redFlags) ? parsed.redFlags : [],
     componentBreakdown: Array.isArray(parsed.componentBreakdown)
@@ -423,4 +604,56 @@ Return strictly valid JSON matching the schema.`;
       ? parsed.sellerQuestions
       : [],
   };
+}
+
+/**
+ * Runs sequential forensic audits across multiple selected items, reporting live progress
+ * so every audited item can be saved to My Vault and switched between in ForensicReportCard.
+ */
+export async function analyzeBatchItems(
+  items: BatchAuditCandidate[],
+  options?: {
+    currency?: CurrencyCode;
+    engineMode?: EngineMode;
+    onProgress?: (update: BatchProgressUpdate) => void;
+  }
+): Promise<ForensicResult[]> {
+  const results: ForensicResult[] = [];
+  const total = items.length;
+  const currency = options?.currency || "GBP";
+  const engineMode = options?.engineMode || "flash";
+
+  for (let idx = 0; idx < total; idx++) {
+    const item = items[idx];
+    options?.onProgress?.({
+      completed: idx,
+      total,
+      currentTitle: item.title,
+    });
+
+    const hintParts = [
+      item.title,
+      item.condition ? `Condition: ${item.condition}` : "",
+    ].filter(Boolean);
+
+    const res = await analyzeItemAuthenticity({
+      imageBase64: item.imageBase64 || null,
+      mimeType: item.mimeType || "image/jpeg",
+      itemHint: hintParts.join(" — "),
+      askingPriceLocal: typeof item.price === "number" ? item.price : undefined,
+      currency: item.currency || currency,
+      marketplaceLabel: item.marketplaceLabel,
+      engineMode,
+    });
+
+    results.push(res);
+    options?.onProgress?.({
+      completed: idx + 1,
+      total,
+      currentTitle: item.title,
+      latestResult: res,
+    });
+  }
+
+  return results;
 }
