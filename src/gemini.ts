@@ -60,11 +60,71 @@ function generateCaseId(): string {
   return `STR-2026-${num}`;
 }
 
+/**
+ * Compresses mobile camera/gallery images in the browser (max 1024px, JPEG 0.80)
+ * so multi-photo uploads stay lightweight (~120KB each) and avoid mobile timeouts.
+ */
+async function compressImageBase64(
+  base64Input: string,
+  mimeType = "image/jpeg",
+  maxDimension = 1024,
+  quality = 0.8
+): Promise<{ data: string; mimeType: string }> {
+  const rawBase64 = base64Input.includes(",")
+    ? base64Input.split(",")[1]
+    : base64Input;
+
+  if (typeof document === "undefined" || typeof Image === "undefined") {
+    return { data: rawBase64, mimeType };
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width <= maxDimension && height <= maxDimension && rawBase64.length < 350000) {
+          resolve({ data: rawBase64, mimeType });
+          return;
+        }
+        if (width > height && width > maxDimension) {
+          height = Math.round((height * maxDimension) / width);
+          width = maxDimension;
+        } else if (height > maxDimension) {
+          width = Math.round((width * maxDimension) / height);
+          height = maxDimension;
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve({ data: rawBase64, mimeType });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressedDataUrl = canvas.toDataURL("image/jpeg", quality);
+        resolve({
+          data: compressedDataUrl.split(",")[1],
+          mimeType: "image/jpeg",
+        });
+      } catch {
+        resolve({ data: rawBase64, mimeType });
+      }
+    };
+    img.onerror = () => resolve({ data: rawBase64, mimeType });
+    img.src = base64Input.startsWith("data:")
+      ? base64Input
+      : `data:${mimeType};base64,${rawBase64}`;
+  });
+}
+
 async function runGeminiAttempt(
   genAI: GoogleGenerativeAI,
   modelName: string,
   parts: any[],
-  timeoutMs = 18000
+  timeoutMs = 28000
 ): Promise<string> {
   const model = genAI.getGenerativeModel({
     model: modelName,
@@ -249,15 +309,19 @@ export async function analyzeItemAuthenticity(
 
   const genAI = new GoogleGenerativeAI(API_KEY);
 
-  const imageList: { base64: string; mime: string }[] =
+  const rawImageList: { base64: string; mime: string }[] =
     images.length > 0
-      ? images.slice(0, 10)
+      ? images.slice(0, 8)
       : imageBase64
       ? [{ base64: imageBase64, mime: mimeType || "image/jpeg" }]
       : [];
 
+  const compressedImages = await Promise.all(
+    rawImageList.map((img) => compressImageBase64(img.base64, img.mime || "image/jpeg"))
+  );
+
   const prompt = `You are SpotTheRep, an expert luxury, watch, lighter, sneaker, and streetwear forensic authentication AI serving the UK resale market.
-Analyze the submitted item across all ${imageList.length} attached photo(s) ${
+Analyze the submitted item across all ${compressedImages.length} attached photo(s) ${
     itemHint ? `(User hint / listing title: "${itemHint}")` : ""
   } ${
     typeof askingPriceGBP === "number"
@@ -276,25 +340,29 @@ Evaluate thoroughly:
 Return strictly valid JSON matching the schema.`;
 
   const parts: any[] = [{ text: prompt }];
-  for (const img of imageList) {
-    const cleanBase64 = img.base64.includes(",") ? img.base64.split(",")[1] : img.base64;
-    if (cleanBase64) {
+  for (const img of compressedImages) {
+    if (img.data) {
       parts.push({
         inlineData: {
-          data: cleanBase64,
-          mimeType: img.mime || "image/jpeg",
+          data: img.data,
+          mimeType: img.mimeType,
         },
       });
     }
   }
 
-  const modelsToTry = ["gemini-3.8-flash", "gemini-3.5-flash"];
+  // Use active, fast Gemini production models with automatic fallback
+  const modelsToTry =
+    engineMode === "forensic" || engineMode === "consensus"
+      ? ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+      : ["gemini-2.5-flash", "gemini-2.0-flash"];
+
   let rawText = "";
   let lastError: any = null;
 
   for (const modelName of modelsToTry) {
     try {
-      rawText = await runGeminiAttempt(genAI, modelName, parts, 18000);
+      rawText = await runGeminiAttempt(genAI, modelName, parts, 28000);
       if (rawText) break;
     } catch (err: any) {
       lastError = err;
