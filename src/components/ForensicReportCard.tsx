@@ -38,7 +38,7 @@ interface ForensicReportCardProps {
   report: ForensicResult;
   batchReports?: ForensicResult[];
   activeBatchIndex?: number;
-  onSelectBatchReport?: (index: number) => void;
+  onSelectBatchReport?: (report: ForensicResult, index: number) => void;
   currencyCode?: CurrencyCode;
   uploadedImages?: string[];
   onReset: () => void;
@@ -63,7 +63,7 @@ const DETAIL_LEVELS: { id: ReportDetailLevel; label: string }[] = [
 export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
   report,
   batchReports = [],
-  activeBatchIndex = 0,
+  activeBatchIndex,
   onSelectBatchReport,
   currencyCode,
   uploadedImages = [],
@@ -76,13 +76,14 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
   const [copiedBanner, setCopiedBanner] = useState<string | null>(null);
 
   const activeCurrency: CurrencyCode =
-    currencyCode || report.currencyCode || "GBP";
+    currencyCode || report.currency || "GBP";
   const currCfg = getCurrencyConfig(activeCurrency);
+  const cleanEbayHost = currCfg.ebayDomain.replace(/^https?:\/\//, "");
 
   const toLocal = (gbpVal?: number, directLocalVal?: number): number => {
     if (
       typeof directLocalVal === "number" &&
-      activeCurrency === (report.currencyCode || "GBP")
+      activeCurrency === (report.currency || "GBP")
     ) {
       return directLocalVal;
     }
@@ -135,7 +136,9 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
       : [380, 410, 395, 425, 390, 415];
 
   const trendPoints = rawTrendPoints.map((pt) =>
-    convertFromGBP(pt, activeCurrency)
+    activeCurrency === (report.currency || "GBP")
+      ? pt
+      : convertFromGBP(pt, activeCurrency)
   );
 
   const minTrend = Math.min(...trendPoints);
@@ -244,6 +247,11 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
   const showStandardOrFull = detailLevel === "standard" || detailLevel === "full";
   const showFullOnly = detailLevel === "full";
 
+  const resolvedBatchIndex =
+    typeof activeBatchIndex === "number"
+      ? activeBatchIndex
+      : batchReports.findIndex((b) => b.caseId === report.caseId);
+
   return (
     <div className="space-y-4">
       {copiedBanner && (
@@ -252,7 +260,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </div>
       )}
 
-      {/* BATCH REPORT SWITCHER (SHOWN WHEN MULTIPLE ITEMS WERE AUDITED) */}
+      {/* BATCH REPORT SWITCHER */}
       {batchReports.length > 1 && (
         <section className="bg-white rounded-2xl p-4 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-2.5">
           <div className="flex items-center justify-between">
@@ -266,7 +274,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
           </div>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {batchReports.map((item, idx) => {
-              const selected = idx === activeBatchIndex;
+              const selected = idx === resolvedBatchIndex;
               const badgeColor =
                 item.verdict === "REPLICA"
                   ? "bg-rose-200 text-slate-950"
@@ -277,7 +285,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
                 <button
                   key={item.caseId || idx}
                   type="button"
-                  onClick={() => onSelectBatchReport?.(idx)}
+                  onClick={() => onSelectBatchReport?.(item, idx)}
                   style={{
                     backgroundColor: selected ? "#1d4ed8" : "#f1f5f9",
                     color: selected ? "#ffffff" : "#090d16",
@@ -414,7 +422,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
           </p>
         </div>
 
-        {/* AUTHENTICITY INDEX EMBEDDED RIGHT IN DECISION HEADER */}
+        {/* AUTHENTICITY INDEX */}
         <div className="bg-white rounded-xl p-4 border-2 border-slate-950 space-y-3">
           <div className="flex items-start justify-between">
             <div>
@@ -590,10 +598,11 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
                   RECENT SOLD COMPS ({currCfg.code})
                 </p>
                 {report.recentSoldComps.map((comp, idx) => {
-                  const localCompPrice = convertFromGBP(
-                    comp.soldPriceGBP,
-                    activeCurrency
-                  );
+                  const localCompPrice =
+                    typeof comp.soldPriceLocal === "number" &&
+                    activeCurrency === (report.currency || "GBP")
+                      ? comp.soldPriceLocal
+                      : convertFromGBP(comp.soldPriceGBP, activeCurrency);
                   return (
                     <div
                       key={idx}
@@ -736,7 +745,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </div>
       </section>
 
-      {/* STEP 4: COMPONENT BREAKDOWN & THREAT METER (STANDARD & FULL FORENSIC) */}
+      {/* STEP 4: COMPONENT BREAKDOWN & THREAT METER */}
       {showStandardOrFull && (
         <section className="bg-white rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-4">
           <div className="flex items-center justify-between">
@@ -895,17 +904,14 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
                 {
                   name: "eBay Authenticity Guarantee",
                   status: "ELIGIBLE CATEGORIES",
-                  applies: true,
                 },
                 {
                   name: "eBay Money Back Guarantee",
                   status: "APPLIES",
-                  applies: true,
                 },
                 {
                   name: "Credit Card Purchase Protection",
                   status: "APPLIES",
-                  applies: true,
                 },
               ].map((item) => (
                 <div
@@ -962,7 +968,7 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
             </p>
 
             <a
-              href={`https://${currCfg.ebayDomain}/sch/i.html?_nkw=${encodedItem}&rt=nc&LH_Auth=1`}
+              href={`https://${cleanEbayHost}/sch/i.html?_nkw=${encodedItem}&rt=nc&LH_Auth=1`}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black flex items-center justify-center gap-2 border-2 border-slate-950"
