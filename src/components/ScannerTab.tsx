@@ -1,1307 +1,546 @@
-import React, { useState, useRef, useMemo } from "react";
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
-  Search,
-  Upload,
-  Link as LinkIcon,
-  Zap,
-  Gauge,
-  ShieldCheck,
-  ChevronDown,
-  ChevronUp,
-  RotateCcw,
-  Loader2,
-  Camera,
-  ExternalLink,
-  X,
-  AlertTriangle,
-  Sparkles,
-  Globe,
-  CheckSquare,
-  Square,
-  SlidersHorizontal,
-  Layers,
-  Star,
-} from "lucide-react";
-import { analyzeItemAuthenticity, ForensicResult } from "../lib/gemini";
-import { supabase } from "../lib/supabase";
-import { ForensicReportCard } from "./ForensicReportCard";
+  ForensicResult,
+  MarketplaceCurrency,
+  ScanMode,
+  analyzeImages,
+  analyzeUrl,
+  analyzeBatchItems,
+  formatMoney,
+  convertFromGBP,
+  convertToGBP,
+} from '../lib/gemini';
+import { supabase } from '../lib/supabase';
 
-interface ScannerTabProps {
-  scansRemaining: number;
-  onDecrementScan: () => void;
-}
+export type BuyingFormat = 'all' | 'buy_it_now' | 'auction' | 'best_offer';
+export type ConditionFilter = 'all' | 'new' | 'excellent' | 'good' | 'used';
+export type LocationFilter = 'all' | 'domestic' | 'worldwide';
+export type SortOption =
+  | 'best_match'
+  | 'price_asc'
+  | 'price_desc'
+  | 'newly_listed'
+  | 'ending_soonest';
+export type ViewMode = 'list' | 'grid' | 'gallery';
+export type MainTabMode = 'results' | 'watchlist_active' | 'watchlist_ended';
 
-type ScanLevel = "quick" | "standard" | "deep";
-type EngineMode = "flash" | "forensic" | "claude" | "consensus";
-type SupportedCurrency = "GBP" | "USD" | "EUR" | "AUD" | "CAD";
-
-interface CurrencyConfig {
-  code: SupportedCurrency;
-  symbol: string;
-  label: string;
-  regionName: string;
-  marketplace: string;
-  ebayDomain: string;
-  rateFromGBP: number;
-}
-
-const CURRENCY_CONFIGS: Record<SupportedCurrency, CurrencyConfig> = {
-  GBP: {
-    code: "GBP",
-    symbol: "£",
-    label: "UK (£ GBP)",
-    regionName: "UK",
-    marketplace: "EBAY_GB",
-    ebayDomain: "https://www.ebay.co.uk",
-    rateFromGBP: 1,
-  },
-  USD: {
-    code: "USD",
-    symbol: "$",
-    label: "US ($ USD)",
-    regionName: "US",
-    marketplace: "EBAY_US",
-    ebayDomain: "https://www.ebay.com",
-    rateFromGBP: 1.28,
-  },
-  EUR: {
-    code: "EUR",
-    symbol: "€",
-    label: "EU (€ EUR)",
-    regionName: "EU",
-    marketplace: "EBAY_DE",
-    ebayDomain: "https://www.ebay.de",
-    rateFromGBP: 1.17,
-  },
-  AUD: {
-    code: "AUD",
-    symbol: "A$",
-    label: "AU (A$ AUD)",
-    regionName: "Australia",
-    marketplace: "EBAY_AU",
-    ebayDomain: "https://www.ebay.com.au",
-    rateFromGBP: 1.95,
-  },
-  CAD: {
-    code: "CAD",
-    symbol: "C$",
-    label: "CA (C$ CAD)",
-    regionName: "Canada",
-    marketplace: "EBAY_CA",
-    ebayDomain: "https://www.ebay.ca",
-    rateFromGBP: 1.78,
-  },
-};
-
-const CURRENCY_LIST: CurrencyConfig[] = Object.values(CURRENCY_CONFIGS);
-
-function localFormatMoney(amount: number | undefined | null, currency: SupportedCurrency = "GBP", decimals = 0): string {
-  if (typeof amount !== "number" || Number.isNaN(amount)) return "";
-  const cfg = CURRENCY_CONFIGS[currency] || CURRENCY_CONFIGS.GBP;
-  const formatted = amount.toLocaleString("en-GB", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-  return `${cfg.symbol}${formatted}`;
-}
-
-interface EbayListingItem {
+export interface EbayListing {
   id: string;
   title: string;
-  price: number;
-  currency: string;
   condition: string;
-  image: string | null;
-  url: string;
-  seller?: {
-    username?: string;
-    feedbackPercentage?: string;
-    feedbackScore?: string;
-  } | null;
-  estimatedScore?: number;
+  priceGBP: number;
+  postageGBP: number;
+  freePostage: boolean;
+  authenticityGuarantee: boolean;
+  returnsAccepted: boolean;
+  buyingFormat: 'Buy It Now' | 'Auction' | 'Best Offer';
+  bidsCount?: number;
+  timeLeft?: string;
+  watchersCount?: number;
+  isWinning?: boolean;
+  ended?: boolean;
+  imageUrl: string;
+  itemUrl: string;
+  location: string;
+  sellerUsername: string;
+  sellerFeedbackPct: number;
+  category: string;
 }
 
-interface BatchProgress {
-  currentIndex: number;
-  total: number;
-  currentTitle: string;
+export interface EbayFilters {
+  query: string;
+  category: string;
+  buyingFormat: BuyingFormat;
+  condition: ConditionFilter;
+  minPriceLocal: string;
+  maxPriceLocal: string;
+  location: LocationFilter;
+  postcode: string;
+  sortBy: SortOption;
+  authenticityOnly: boolean;
+  freePostageOnly: boolean;
+  returnsOnly: boolean;
+  showMoreDrawer: boolean;
 }
 
-const MARKETPLACE_DOMAINS: Record<
-  SupportedCurrency,
-  { ebayId: string; host: string; regionLabel: string }
-> = {
-  GBP: { ebayId: "EBAY_GB", host: "https://www.ebay.co.uk", regionLabel: "eBay UK" },
-  USD: { ebayId: "EBAY_US", host: "https://www.ebay.com", regionLabel: "eBay US" },
-  EUR: { ebayId: "EBAY_DE", host: "https://www.ebay.de", regionLabel: "eBay EU" },
-  AUD: { ebayId: "EBAY_AU", host: "https://www.ebay.com.au", regionLabel: "eBay AU" },
-  CAD: { ebayId: "EBAY_CA", host: "https://www.ebay.ca", regionLabel: "eBay CA" },
+export const CATEGORIES = [
+  'All Categories',
+  'Sneakers',
+  'Designer Bags',
+  'Watches',
+  'Streetwear',
+  'Outerwear',
+] as const;
+
+export const CURRENCIES: MarketplaceCurrency[] = ['GBP', 'USD', 'EUR', 'AUD', 'CAD'];
+
+export const DEFAULT_FILTERS: EbayFilters = {
+  query: '',
+  category: 'All Categories',
+  buyingFormat: 'all',
+  condition: 'all',
+  minPriceLocal: '',
+  maxPriceLocal: '',
+  location: 'all',
+  postcode: 'W45EE',
+  sortBy: 'best_match',
+  authenticityOnly: false,
+  freePostageOnly: false,
+  returnsOnly: false,
+  showMoreDrawer: false,
 };
 
-const SCAN_LEVELS: { id: ScanLevel; title: string; time: string; desc: string }[] = [
-  { id: "quick", title: "Quick Triage", time: "~2s", desc: "Fast first look before you bid." },
-  { id: "standard", title: "Standard Forensic", time: "~5s", desc: "Full label, stitching, and serial check." },
-  { id: "deep", title: "Deep Master Audit", time: "~10s", desc: "Strictest multi-point forensic inspection." },
-];
+export function useScannerState() {
+  // Core Forensic State
+  const [currency, setCurrency] = useState<MarketplaceCurrency>('GBP');
+  const [scanMode, setScanMode] = useState<ScanMode>('standard');
+  const [engineOpen, setEngineOpen] = useState<boolean>(false);
+  const [inputMode, setInputMode] = useState<'photos' | 'url'>('photos');
+  const [files, setFiles] = useState<File[]>([]);
+  const [listingUrl, setListingUrl] = useState<string>('');
+  const [scoreRange, setScoreRange] = useState<[number, number]>([0, 1000]);
 
-const ENGINES: { id: EngineMode; name: string; desc: string }[] = [
-  { id: "flash", name: "SpotTheRep Flash", desc: "Fastest default — tuned for speed" },
-  { id: "forensic", name: "SpotTheRep Forensic", desc: "Deeper, stricter forensic pass" },
-  { id: "claude", name: "Claude Specialist", desc: "Second opinion engine" },
-  { id: "consensus", name: "Dual-AI Consensus", desc: "Two engines, cross-checked verdict" },
-];
+  // Forensic Execution State
+  const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [results, setResults] = useState<ForensicResult[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-const PRODUCT_TYPE_PRESETS = [
-  "Sneakers & Trainers",
-  "Designer Handbags",
-  "Luxury Watches",
-  "Streetwear & Hoodies",
-  "Outerwear & Jackets",
-  "Jewellery & Accessories",
-];
+  // eBay Browser & Filter State
+  const [filters, setFilters] = useState<EbayFilters>(DEFAULT_FILTERS);
+  const [draftFilters, setDraftFilters] = useState<EbayFilters>(DEFAULT_FILTERS);
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [mainTab, setMainTab] = useState<MainTabMode>('results');
 
-const SCORE_BAND_PRESETS = [
-  { label: "Verified Safe (750–1000)", min: 750, max: 1000 },
-  { label: "Moderate / Check Tags (450–749)", min: 450, max: 749 },
-  { label: "High Replica Risk (0–449)", min: 0, max: 449 },
-  { label: "All Scores (0–1000)", min: 0, max: 1000 },
-];
+  // eBay Results & Watchlist State
+  const [listings, setListings] = useState<EbayListing[]>([]);
+  const [watchlistIds, setWatchlistIds] = useState<Set<string>>(new Set());
+  const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(new Set());
+  const [totalResults, setTotalResults] = useState<number>(0);
+  const [offset, setOffset] = useState<number>(0);
+  const [isSearchingEbay, setIsSearchingEbay] = useState<boolean>(false);
 
-const QUICK_DEMOS = [
-  { label: "Nike Dunk Low Panda (65)", hint: "Nike Dunk Low Retro White Black Panda UK 9", price: 65 },
-  { label: "LV Neverfull MM (1,150)", hint: "Louis Vuitton Neverfull MM Monogram Canvas Tote", price: 1150 },
-  { label: "Rolex Submariner (8,900)", hint: "Rolex Submariner Date 116610LN Box & Papers", price: 8900 },
-];
-
-function estimateListingAuthenticityScore(
-  item: { title: string; price: number; condition: string; seller?: any },
-  medianPrice: number
-): number {
-  let score = 680;
-  const titleLower = item.title.toLowerCase();
-
-  if (
-    titleLower.includes("authenticity guarantee") ||
-    titleLower.includes("box & papers") ||
-    titleLower.includes("receipt") ||
-    titleLower.includes("clg") ||
-    titleLower.includes("certilogo") ||
-    titleLower.includes("deadstock")
-  ) {
-    score += 130;
-  }
-
-  if (
-    titleLower.includes("1:1") ||
-    titleLower.includes("rep ") ||
-    titleLower.includes("replica") ||
-    titleLower.includes("ua ") ||
-    titleLower.includes("no box no receipt") ||
-    titleLower.includes("custom made")
-  ) {
-    score -= 360;
-  }
-
-  const fbPct = parseFloat(item.seller?.feedbackPercentage || "0");
-  const fbCount = parseInt(item.seller?.feedbackScore || "0", 10);
-  if (fbPct >= 99.5 && fbCount >= 500) score += 90;
-  else if (fbPct >= 98.5 && fbCount >= 100) score += 45;
-  else if (fbPct > 0 && fbPct < 96) score -= 140;
-
-  if (medianPrice > 0 && item.price > 0) {
-    const ratio = item.price / medianPrice;
-    if (ratio < 0.4) score -= 290;
-    else if (ratio < 0.6) score -= 160;
-    else if (ratio >= 0.8 && ratio <= 1.35) score += 60;
-  }
-
-  return Math.max(40, Math.min(985, Math.round(score)));
-}
-
-export const ScannerTab: React.FC<ScannerTabProps> = ({
-  scansRemaining,
-  onDecrementScan,
-}) => {
-  const [currency, setCurrency] = useState<SupportedCurrency>("GBP");
-  const currencyCfg = CURRENCY_CONFIGS[currency] || CURRENCY_CONFIGS.GBP;
-  const marketCfg = MARKETPLACE_DOMAINS[currency];
-
-  const [scanLevel, setScanLevel] = useState<ScanLevel>("quick");
-  const [engine, setEngine] = useState<EngineMode>("flash");
-  const [engineOpen, setEngineOpen] = useState(false);
-
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All");
-  const [selectedBrand, setSelectedBrand] = useState("All Brands");
-  const [selectedCondition, setSelectedCondition] = useState("All");
-  const [sortBy, setSortBy] = useState("bestMatch");
-  const [ebayLoading, setEbayLoading] = useState(false);
-  const [ebayItems, setEbayItems] = useState<EbayListingItem[]>([]);
-  const [ebayNotice, setEbayNotice] = useState<string | null>(null);
-
-  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
-  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
-
-  const [rangeFinderOpen, setRangeFinderOpen] = useState(false);
-  const [rangeProductType, setRangeProductType] = useState("Sneakers & Trainers");
-  const [rangeKeyword, setRangeKeyword] = useState("");
-  const [minAuthScore, setMinAuthScore] = useState<number>(750);
-  const [maxAuthScore, setMaxAuthScore] = useState<number>(1000);
-  const [rangeFilterActive, setRangeFilterActive] = useState<boolean>(false);
-
-  const [inputMode, setInputMode] = useState<"photos" | "url">("photos");
-  const [listingUrl, setListingUrl] = useState("");
-  const [itemHint, setItemHint] = useState("");
-  const [askingPrice, setAskingPrice] = useState("");
-  const [images, setImages] = useState<{ preview: string; base64: string; mime: string }[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [analyzing, setAnalyzing] = useState(false);
-  const [passStep, setPassStep] = useState(1);
-  const [report, setReport] = useState<ForensicResult | null>(null);
-  const [batchReports, setBatchReports] = useState<ForensicResult[]>([]);
-  const [activeBatchIdx, setActiveBatchIdx] = useState<number>(0);
-  const [scanError, setScanError] = useState<string | null>(null);
-
-  const activeLevel = SCAN_LEVELS.find((l) => l.id === scanLevel) || SCAN_LEVELS[0];
-  const activeEngine = ENGINES.find((e) => e.id === engine) || ENGINES[0];
-
-  const handleUrlChange = (val: string) => {
-    setListingUrl(val);
-    if (!itemHint.trim() && val.includes("/")) {
-      const slug = val
-        .split("/")
-        .filter((seg) => seg.length > 6 && !/^\d+$/.test(seg) && !seg.includes("."))
-        .pop();
-      if (slug) {
-        const cleaned = decodeURIComponent(slug.split("?")[0])
-          .replace(/[-_]+/g, " ")
-          .replace(/\b\d{6,}\b/g, "")
-          .trim();
-        if (cleaned.length > 3) setItemHint(cleaned);
-      }
-    }
-  };
-
-  const handleEbaySearch = async (overrideQuery?: string, enforceScoreBand = false) => {
-    const base = (overrideQuery ?? searchQuery).trim();
-    const finalQuery = [
-      base,
-      selectedBrand !== "All Brands" ? selectedBrand : "",
-      selectedCategory !== "All" ? selectedCategory : "",
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .trim();
-
-    if (!finalQuery) return;
-    setEbayLoading(true);
-    setEbayNotice(null);
-    setSelectedIds({});
-    if (enforceScoreBand) {
-      setRangeFilterActive(true);
-    }
-
-    const payload = {
-      query: finalQuery,
-      marketplace: marketCfg.ebayId,
-      currency,
-      limit: 16,
-      sort: sortBy,
-      condition:
-        selectedCondition === "New"
-          ? "NEW"
-          : selectedCondition === "Pre-owned"
-          ? "USED"
-          : "ALL",
-    };
-
-    try {
-      let res = await supabase.functions.invoke("ebay-search", { body: payload });
-      if (res.error) {
-        res = await supabase.functions.invoke("search-ebay", { body: payload });
-      }
-      if (res.error) throw new Error(res.error.message);
-
-      const rawList: EbayListingItem[] = Array.isArray(res.data?.items)
-        ? res.data.items.map((r: any, idx: number) => ({
-            id: String(r.id || r.itemId || `item-${idx}`),
-            title: String(r.title || "Marketplace Listing"),
-            price: Number(r.price || 0),
-            currency: String(r.currency || currency),
-            condition: String(r.condition || "Pre-owned"),
-            image: r.image || r.imageUrl || null,
-            url: String(r.url || r.itemWebUrl || marketCfg.host),
-            seller: r.seller || null,
-          }))
-        : Array.isArray(res.data?.results)
-        ? res.data.results.map((r: any, idx: number) => ({
-            id: String(r.itemId || `item-${idx}`),
-            title: String(r.title || "Marketplace Listing"),
-            price: Number(r.price?.value || 0),
-            currency: String(r.price?.currency || currency),
-            condition: String(r.condition || "Pre-owned"),
-            image: r.imageUrl || null,
-            url: String(r.itemAffiliateWebUrl || r.itemWebUrl || marketCfg.host),
-            seller: r.seller || null,
-          }))
-        : [];
-
-      const prices = rawList.map((i) => i.price).filter((p) => p > 0).sort((a, b) => a - b);
-      const med = prices.length ? prices[Math.floor(prices.length / 2)] : 0;
-
-      const enriched = rawList.map((item) => ({
-        ...item,
-        estimatedScore: estimateListingAuthenticityScore(item, med),
-      }));
-
-      setEbayItems(enriched);
-      if (res.data?.demo) {
-        setEbayNotice(
-          `Showing ${currencyCfg.label} reference listings — select multiple items for Batch Audit or tap Audit Listing.`
-        );
-      }
-    } catch {
-      setEbayItems([]);
-      setEbayNotice(
-        `Live Edge Function offline — open ${marketCfg.regionLabel} directly or run an AI audit above.`
-      );
-    } finally {
-      setEbayLoading(false);
-    }
-  };
-
-  const handleRunRangeFinder = () => {
-    const combined = [rangeKeyword.trim(), rangeProductType].filter(Boolean).join(" ");
-    setSearchQuery(combined);
-    handleEbaySearch(combined, true);
-  };
-
-  const medianPrice = useMemo(() => {
-    const valid = ebayItems
-      .map((i) => Number(i.price || 0))
-      .filter((n) => n > 0)
-      .sort((a, b) => a - b);
-    return valid.length ? valid[Math.floor(valid.length / 2)] : 0;
-  }, [ebayItems]);
-
-  const displayedEbayItems = useMemo(() => {
-    if (!rangeFilterActive) return ebayItems;
-    const low = Math.min(minAuthScore, maxAuthScore);
-    const high = Math.max(minAuthScore, maxAuthScore);
-    return ebayItems.filter((item) => {
-      const score = item.estimatedScore ?? 650;
-      return score >= low && score <= high;
-    });
-  }, [ebayItems, rangeFilterActive, minAuthScore, maxAuthScore]);
-
-  const selectedItemsList = useMemo(
-    () => displayedEbayItems.filter((item) => selectedIds[item.id]),
-    [displayedEbayItems, selectedIds]
+  const formatLocal = useCallback(
+    (amountGBP: number) => formatMoney(convertFromGBP(amountGBP, currency), currency),
+    [currency]
   );
 
-  const toggleSelectItem = (id: string) => {
-    setSelectedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const executeEbaySearch = useCallback(
+    async (activeFilters: EbayFilters, nextOffset = 0, append = false) => {
+      setIsSearchingEbay(true);
+      setErrorMsg(null);
+      try {
+        const minGBP = activeFilters.minPriceLocal
+          ? convertToGBP(Number(activeFilters.minPriceLocal), currency)
+          : undefined;
+        const maxGBP = activeFilters.maxPriceLocal
+          ? convertToGBP(Number(activeFilters.maxPriceLocal), currency)
+          : undefined;
+
+        const { data, error } = await supabase.functions.invoke('search-ebay', {
+          body: {
+            q: activeFilters.query.trim(),
+            category: activeFilters.category,
+            buyingFormat: activeFilters.buyingFormat,
+            condition: activeFilters.condition,
+            minPriceGBP: minGBP,
+            maxPriceGBP: maxGBP,
+            location: activeFilters.location,
+            postcode: activeFilters.postcode,
+            sortBy: activeFilters.sortBy,
+            authenticityGuarantee: activeFilters.authenticityOnly,
+            freePostage: activeFilters.freePostageOnly,
+            returnsAccepted: activeFilters.returnsOnly,
+            offset: nextOffset,
+            limit: 20,
+          },
+        });
+
+        if (error) throw error;
+
+        const fetchedItems: EbayListing[] = Array.isArray(data?.items) ? data.items : [];
+        const total: number = typeof data?.total === 'number' ? data.total : fetchedItems.length;
+
+        setListings((prev) => (append ? [...prev, ...fetchedItems] : fetchedItems));
+        setTotalResults(total);
+        setOffset(nextOffset);
+        setMainTab('results');
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Unable to fetch eBay listings right now.');
+      } finally {
+        setIsSearchingEbay(false);
+      }
+    },
+    [currency]
+  );
+
+  const handleOpenDrawer = () => {
+    setDraftFilters(filters);
+    setFilterDrawerOpen(true);
   };
 
-  const toggleSelectAllDisplayed = () => {
-    if (selectedItemsList.length === displayedEbayItems.length && displayedEbayItems.length > 0) {
-      setSelectedIds({});
-    } else {
-      const next: Record<string, boolean> = {};
-      displayedEbayItems.slice(0, 8).forEach((i) => {
-        next[i.id] = true;
-      });
-      setSelectedIds(next);
-    }
+  const handleApplyDrawerFilters = () => {
+    setFilters(draftFilters);
+    setFilterDrawerOpen(false);
+    executeEbaySearch(draftFilters, 0, false);
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []).slice(0, 20 - images.length);
-    files.forEach((file) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const dataUrl = reader.result as string;
-        const base64Part = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
-        setImages((prev) => [
-          ...prev.slice(0, 19),
-          { preview: dataUrl, base64: base64Part || "", mime: file.type || "image/jpeg" },
-        ]);
-      };
-      reader.readAsDataURL(file);
+  const handleResetDrawerFilters = () => {
+    const reset = { ...DEFAULT_FILTERS, query: draftFilters.query };
+    setDraftFilters(reset);
+  };
+
+  const toggleWatchlist = (id: string) => {
+    setWatchlistIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
   };
 
-  const handleStartScan = async (overrideHint?: string, overridePrice?: number) => {
-    const hintToUse = (overrideHint ?? itemHint).trim();
-    if (images.length === 0 && !hintToUse && !listingUrl.trim()) {
-      setScanError("Upload photos, paste a listing URL, or tap a Quick Test sample below.");
-      return;
-    }
-    setAnalyzing(true);
-    setScanError(null);
-    setBatchReports([]);
-    setActiveBatchIdx(0);
-    setPassStep(1);
-    const timer = setInterval(() => setPassStep((p) => (p < 4 ? p + 1 : 4)), 900);
+  const toggleBatchSelect = (id: string) => {
+    setSelectedBatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const runDirectScan = async () => {
+    setIsAnalyzing(true);
+    setErrorMsg(null);
     try {
-      const numericPrice =
-        overridePrice ?? (askingPrice ? parseFloat(askingPrice) : undefined);
-      const numericGBP =
-        typeof numericPrice === "number" && !Number.isNaN(numericPrice)
-          ? Math.round((numericPrice / currencyCfg.rateFromGBP) * 100) / 100
-          : undefined;
-      const marketContext =
-        medianPrice > 0
-          ? ` [Live ${marketCfg.regionLabel} Median Benchmark: ${localFormatMoney(medianPrice, currency)}]`
-          : "";
-      const res = await analyzeItemAuthenticity({
-        imageBase64: images[0]?.base64 || null,
-        mimeType: images[0]?.mime || "image/jpeg",
-        images: images.slice(0, 10).map((img) => ({ base64: img.base64, mime: img.mime })),
-        itemHint: `${hintToUse || listingUrl.trim()}${marketContext}`,
-        askingPriceGBP: numericGBP,
-        engineMode: engine as any,
-      });
-      const enrichedResult: any = {
-        ...res,
-        currency,
-        marketplaceLabel: marketCfg.regionLabel,
-      };
-      try {
-        const prev = JSON.parse(localStorage.getItem("spottherep_vault") || "[]");
-        localStorage.setItem("spottherep_vault", JSON.stringify([enrichedResult, ...prev.slice(0, 49)]));
-      } catch {}
-      setReport(enrichedResult);
-      onDecrementScan();
+      if (inputMode === 'photos') {
+        if (files.length === 0) {
+          setErrorMsg('Please select at least 1 photo (up to 20).');
+          return;
+        }
+        const res = await analyzeImages(files, { mode: scanMode, currency });
+        setResults((prev) => [res, ...prev]);
+      } else {
+        if (!listingUrl.trim()) {
+          setErrorMsg('Please paste a valid listing URL.');
+          return;
+        }
+        const res = await analyzeUrl(listingUrl.trim(), { mode: scanMode, currency });
+        setResults((prev) => [res, ...prev]);
+      }
     } catch (err: any) {
-      setScanError(err.message || "Forensic scan failed. Please try again.");
+      setErrorMsg(err?.message || 'Forensic scan failed.');
     } finally {
-      clearInterval(timer);
-      setAnalyzing(false);
+      setIsAnalyzing(false);
     }
   };
 
-  const handleBatchAuditSelected = async () => {
-    if (selectedItemsList.length === 0) return;
-    setAnalyzing(true);
-    setScanError(null);
-    const results: ForensicResult[] = [];
+  const runSingleListingAudit = async (item: EbayListing) => {
+    setIsAnalyzing(true);
+    setErrorMsg(null);
+    try {
+      const res = await analyzeUrl(item.itemUrl, { mode: scanMode, currency });
+      setResults((prev) => [res, ...prev]);
+    } catch (err: any) {
+      setErrorMsg(err?.message || `Failed to audit "${item.title}".`);
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const runBatchAudit = async () => {
+    const selectedItems = listings.filter((l) => selectedBatchIds.has(l.id));
+    if (selectedItems.length === 0) return;
+
+    setIsAnalyzing(true);
+    setErrorMsg(null);
+    setBatchProgress({ current: 1, total: selectedItems.length });
 
     try {
-      for (let i = 0; i < selectedItemsList.length; i++) {
-        const item = selectedItemsList[i];
-        setBatchProgress({
-          currentIndex: i,
-          total: selectedItemsList.length,
-          currentTitle: item.title,
-        });
-        const numericGBP =
-          item.price > 0
-            ? Math.round((item.price / currencyCfg.rateFromGBP) * 100) / 100
-            : undefined;
-        const res = await analyzeItemAuthenticity({
-          imageBase64: null,
-          itemHint: `${item.title} — Condition: ${item.condition} (${marketCfg.regionLabel})`,
-          askingPriceGBP: numericGBP,
-          engineMode: engine as any,
-        });
-        results.push({
-          ...(res as any),
+      const batchResults = await analyzeBatchItems(
+        selectedItems.map((item) => ({
+          id: item.id,
+          url: item.itemUrl,
+          title: item.title,
+          priceGBP: item.priceGBP,
+        })),
+        {
+          mode: scanMode,
           currency,
-          marketplaceLabel: marketCfg.regionLabel,
-        });
-      }
-
-      if (results.length > 0) {
-        try {
-          const prev = JSON.parse(localStorage.getItem("spottherep_vault") || "[]");
-          localStorage.setItem(
-            "spottherep_vault",
-            JSON.stringify([...results, ...prev].slice(0, 50))
-          );
-        } catch {}
-        setBatchReports(results);
-        setActiveBatchIdx(0);
-        setReport(results[0]);
-        onDecrementScan();
-      }
+          onProgress: (current: number, total: number) => {
+            setBatchProgress({ current, total });
+          },
+        }
+      );
+      setResults((prev) => [...batchResults, ...prev]);
+      setSelectedBatchIds(new Set());
     } catch (err: any) {
-      setScanError(err.message || "Batch forensic audit failed. Please try again.");
+      setErrorMsg(err?.message || 'Batch audit encountered an error.');
     } finally {
-      setAnalyzing(false);
+      setIsAnalyzing(false);
       setBatchProgress(null);
     }
   };
 
-  const handleReset = () => {
-    setReport(null);
-    setBatchReports([]);
-    setActiveBatchIdx(0);
-    setImages([]);
-    setListingUrl("");
-    setItemHint("");
-    setAskingPrice("");
-    setScanError(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
+  const visibleListings = useMemo(() => {
+    if (mainTab === 'watchlist_active') {
+      return listings.filter((l) => watchlistIds.has(l.id) && !l.ended);
+    }
+    if (mainTab === 'watchlist_ended') {
+      return listings.filter((l) => watchlistIds.has(l.id) && Boolean(l.ended));
+    }
+    return listings;
+  }, [listings, mainTab, watchlistIds]);
 
-  if (report) {
-    return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between bg-white border-2 border-slate-950 rounded-2xl px-4 py-3 shadow-[3px_3px_0px_#0f172a]">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-950">
-            {batchReports.length > 1
-              ? `BATCH AUDIT (${batchReports.length} ITEMS)`
-              : "FORENSIC AUDIT COMPLETE"}
-          </span>
-          <button
-            type="button"
-            onClick={handleReset}
-            style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-            className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-slate-950 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" /> New Upload &amp; Scan
-          </button>
-        </div>
-        <ForensicReportCard
-          report={report}
-          batchReports={batchReports.length > 1 ? batchReports : undefined}
-          activeBatchIndex={activeBatchIdx}
-          onSelectBatchReport={(nextReport, idx) => {
-            setReport(nextReport);
-            if (typeof idx === "number") setActiveBatchIdx(idx);
-          }}
-          currencyCode={currency}
-          uploadedImages={images.map((i) => i.preview)}
-          onReset={handleReset}
-          onSelectPreset={(preset) => {
-            handleReset();
-            setItemHint(preset);
-          }}
-        />
-      </div>
-    );
-  }
+  const filteredForensicResults = useMemo(() => {
+    return results.filter((r: any) => {
+      const score = typeof r?.score === 'number' ? r.score : 500;
+      return score >= scoreRange[0] && score <= scoreRange[1];
+    });
+  }, [results, scoreRange]);
+
+  return {
+    currency,
+    setCurrency,
+    scanMode,
+    setScanMode,
+    engineOpen,
+    setEngineOpen,
+    inputMode,
+    setInputMode,
+    files,
+    setFiles,
+    listingUrl,
+    setListingUrl,
+    scoreRange,
+    setScoreRange,
+    isAnalyzing,
+    batchProgress,
+    filteredForensicResults,
+    errorMsg,
+    filters,
+    setFilters,
+    draftFilters,
+    setDraftFilters,
+    filterDrawerOpen,
+export const ScannerTab: React.FC = () => {
+  const s = useScannerState();
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (s.filters.category !== 'All Categories') count++;
+    if (s.filters.buyingFormat !== 'all') count++;
+    if (s.filters.condition !== 'all') count++;
+    if (s.filters.minPriceLocal || s.filters.maxPriceLocal) count++;
+    if (s.filters.location !== 'all') count++;
+    if (s.filters.authenticityOnly) count++;
+    if (s.filters.freePostageOnly) count++;
+    if (s.filters.returnsOnly) count++;
+    return count;
+  }, [s.filters]);
 
   return (
-    <div className="space-y-4">
-      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 shadow-[3px_3px_0px_#0f172a] space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
-            <Globe className="w-4 h-4 text-blue-700 stroke-[2.5]" />
-            GLOBAL MARKETPLACE &amp; CURRENCY
-          </span>
-          <span className="px-2.5 py-0.5 rounded-full bg-blue-100 border border-slate-950 text-slate-950 text-[10px] font-black">
-            {marketCfg.regionLabel} • {currencyCfg.symbol}
-          </span>
-        </div>
-        <div className="grid grid-cols-5 gap-1.5">
-          {CURRENCY_LIST.map((c) => {
-            const active = currency === c.code;
-            return (
-              <button
-                key={c.code}
-                type="button"
-                onClick={() => setCurrency(c.code)}
-                style={{
-                  backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
-                  color: active ? "#ffffff" : "#090d16",
-                }}
-                className="py-2 px-1 rounded-xl border-2 border-slate-950 text-center cursor-pointer transition-all"
-              >
-                <p className="text-xs font-black">{c.code}</p>
-                <p
-                  style={{ color: active ? "#dbeafe" : "#334155" }}
-                  className="text-[10px] font-extrabold"
-                >
-                  {c.symbol}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-950">
-            SCAN LEVEL
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-800 text-xs font-black">
-            {activeLevel.time}
-          </span>
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          {SCAN_LEVELS.map((lvl, i) => {
-            const active = scanLevel === lvl.id;
-            const Icon = i === 0 ? Zap : i === 1 ? Gauge : ShieldCheck;
-            return (
-              <button
-                key={lvl.id}
-                type="button"
-                onClick={() => setScanLevel(lvl.id)}
-                style={{
-                  backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
-                  color: active ? "#ffffff" : "#090d16",
-                }}
-                className="p-2.5 sm:p-3 rounded-xl border-2 border-slate-950 text-center cursor-pointer transition-all"
-              >
-                <Icon className="w-4 h-4 mx-auto mb-1" />
-                <p className="text-[11px] sm:text-xs font-black leading-tight">{lvl.title}</p>
-                <p
-                  style={{ color: active ? "#dbeafe" : "#334155" }}
-                  className="text-[10px] font-bold mt-0.5"
-                >
-                  {lvl.time}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-        <p className="text-xs font-bold text-slate-800">{activeLevel.desc}</p>
-
-        <div className="border-t border-slate-200 pt-2.5">
-          <button
-            type="button"
-            onClick={() => setEngineOpen(!engineOpen)}
-            style={{ backgroundColor: "#f8fafc", color: "#090d16" }}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl border-2 border-slate-950 text-xs font-black cursor-pointer"
-          >
-            <span className="uppercase tracking-wider text-slate-700">AI ENGINE</span>
-            <span className="flex items-center gap-1.5 text-slate-950">
-              {activeEngine.name}
-              {engineOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </span>
-          </button>
-          {engineOpen && (
-            <div className="mt-2 space-y-1.5 bg-slate-100 p-2 rounded-xl border-2 border-slate-950">
-              {ENGINES.map((eng) => (
-                <button
-                  key={eng.id}
-                  type="button"
-                  onClick={() => {
-                    setEngine(eng.id);
-                    setEngineOpen(false);
-                  }}
-                  style={{
-                    backgroundColor: engine === eng.id ? "#1d4ed8" : "#ffffff",
-                    color: engine === eng.id ? "#ffffff" : "#090d16",
-                  }}
-                  className="w-full text-left p-2.5 rounded-lg border border-slate-950 cursor-pointer"
-                >
-                  <p className="text-xs font-black">{eng.name}</p>
-                  <p
-                    style={{ color: engine === eng.id ? "#dbeafe" : "#334155" }}
-                    className="text-[11px] font-semibold mt-0.5"
-                  >
-                    {eng.desc}
-                  </p>
-                </button>
-              ))}
+    <div className="min-h-screen bg-[#f1f5f9] text-[#090d16] pb-20">
+      <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
+        {/* Top Control Bar: Currency, Scan Mode & AI Engine Accordion */}
+        <section className="bg-[#ffffff] border-2 border-[#090d16] rounded-xl p-4 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-xl font-extrabold tracking-tight text-[#090d16]">
+                SpotTheRep Forensic &amp; Marketplace Scanner
+              </h1>
+              <p className="text-sm font-medium text-[#090d16]/80">
+                Inspect photos, URLs, or browse live eBay listings with instant authenticity audits.
+              </p>
             </div>
-          )}
-        </div>
-      </section>
 
-      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-4">
-        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border-2 border-slate-950">
-          <button
-            type="button"
-            onClick={() => setInputMode("photos")}
-            style={{
-              backgroundColor: inputMode === "photos" ? "#1d4ed8" : "#ffffff",
-              color: inputMode === "photos" ? "#ffffff" : "#090d16",
-            }}
-            className="py-2.5 px-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Upload className="w-4 h-4 shrink-0" />
-            <span>Upload Photos ({images.length}/20)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setInputMode("url")}
-            style={{
-              backgroundColor: inputMode === "url" ? "#1d4ed8" : "#ffffff",
-              color: inputMode === "url" ? "#ffffff" : "#090d16",
-            }}
-            className="py-2.5 px-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <LinkIcon className="w-4 h-4 shrink-0" />
-            <span>Paste Listing URL</span>
-          </button>
-        </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Currency Selector */}
+              <label className="flex items-center gap-2 text-sm font-bold text-[#090d16]">
+                <span>Currency:</span>
+                <select
+                  aria-label="Marketplace Currency"
+                  value={s.currency}
+                  onChange={(e) => s.setCurrency(e.target.value as MarketplaceCurrency)}
+                  className="bg-[#ffffff] text-[#090d16] border-2 border-[#090d16] rounded-lg px-2.5 py-1.5 font-bold focus:outline-none focus:ring-2 focus:ring-[#1d4ed8]"
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-        {inputMode === "photos" ? (
-          <div className="space-y-3">
-            <label
-              style={{ backgroundColor: "#eff6ff", color: "#090d16" }}
-              className="flex flex-col items-center justify-center p-5 rounded-xl border-2 border-dashed border-blue-700 cursor-pointer text-center"
-            >
+              {/* Scan Mode Selector */}
               <div
-                style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                className="w-11 h-11 rounded-full flex items-center justify-center mb-2 border-2 border-slate-950"
+                role="group"
+                aria-label="Scan Depth Mode"
+                className="inline-flex rounded-lg border-2 border-[#090d16] overflow-hidden"
               >
-                <Camera className="w-5 h-5" />
+                {(['quick', 'standard', 'deep'] as ScanMode[]).map((mode) => {
+                  const active = s.scanMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => s.setScanMode(mode)}
+                      className={`px-3 py-1.5 text-xs font-extrabold uppercase tracking-wide transition-colors ${
+                        active
+                          ? 'bg-[#1d4ed8] text-[#ffffff]'
+                          : 'bg-[#ffffff] text-[#090d16] hover:bg-[#f1f5f9]'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  );
+                })}
               </div>
-              <p className="text-sm font-black text-slate-950">
-                Tap to Upload Up to 20 Listing Photos
-              </p>
-              <p className="text-xs font-bold text-slate-700 mt-1">
-                Logo, wash tag, stitching, serial engraving, hardware &amp; box
-              </p>
+            </div>
+          </div>
+
+          {/* AI Engine Accordion */}
+          <div className="border-t border-[#090d16]/20 pt-3">
+            <button
+              type="button"
+              onClick={() => s.setEngineOpen(!s.engineOpen)}
+              aria-expanded={s.engineOpen}
+              className="w-full flex items-center justify-between text-left text-sm font-bold text-[#090d16] py-1"
+            >
+              <span>AI Forensic Engine &amp; Score Range Finder (0–1000)</span>
+              <span className="text-xs font-extrabold px-2 py-0.5 rounded bg-[#f1f5f9] border border-[#090d16]">
+                {s.engineOpen ? 'Hide ▲' : 'Configure ▼'}
+              </span>
+            </button>
+
+            {s.engineOpen && (
+              <div className="mt-3 p-3 bg-[#f1f5f9] rounded-lg border border-[#090d16]/30 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <p className="text-xs font-extrabold uppercase text-[#090d16]">
+                    Active Forensic Pipeline
+                  </p>
+                  <p className="text-sm font-medium text-[#090d16] mt-1">
+                    Mode: <strong className="uppercase">{s.scanMode}</strong> • Multi-angle stitch,
+                    typography kerning, box label &amp; seller risk triangulation.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-[#090d16]">
+                    <span>Authenticity Score Filter</span>
+                    <span>
+                      {s.scoreRange[0]} – {s.scoreRange[1]} / 1000
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="number"
+                      min={0}
+                      max={s.scoreRange[1]}
+                      value={s.scoreRange[0]}
+                      onChange={(e) =>
+                        s.setScoreRange([
+                          Math.max(0, Math.min(Number(e.target.value), s.scoreRange[1])),
+                          s.scoreRange[1],
+                        ])
+                      }
+                      aria-label="Minimum Authenticity Score"
+                      className="w-24 bg-[#ffffff] text-[#090d16] border-2 border-[#090d16] rounded px-2 py-1 text-sm font-bold"
+                    />
+                    <span className="font-bold">to</span>
+                    <input
+                      type="number"
+                      min={s.scoreRange[0]}
+                      max={1000}
+                      value={s.scoreRange[1]}
+                      onChange={(e) =>
+                        s.setScoreRange([
+                          s.scoreRange[0],
+                          Math.min(1000, Math.max(Number(e.target.value), s.scoreRange[0])),
+                        ])
+                      }
+                      aria-label="Maximum Authenticity Score"
+                      className="w-24 bg-[#ffffff] text-[#090d16] border-2 border-[#090d16] rounded px-2 py-1 text-sm font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Direct Evidence Scanner: Upload up to 20 Photos OR Paste Listing URL */}
+        <section className="bg-[#ffffff] border-2 border-[#090d16] rounded-xl p-4 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-lg border-2 border-[#090d16] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => s.setInputMode('photos')}
+                className={`px-4 py-2 text-sm font-extrabold ${
+                  s.inputMode === 'photos'
+                    ? 'bg-[#1d4ed8] text-[#ffffff]'
+                    : 'bg-[#ffffff] text-[#090d16] hover:bg-[#f1f5f9]'
+                }`}
+              >
+                Upload Photos (Max 20)
+              </button>
+              <button
+                type="button"
+                onClick={() => s.setInputMode('url')}
+                className={`px-4 py-2 text-sm font-extrabold ${
+                  s.inputMode === 'url'
+                    ? 'bg-[#1d4ed8] text-[#ffffff]'
+                    : 'bg-[#ffffff] text-[#090d16] hover:bg-[#f1f5f9]'
+                }`}
+              >
+                Paste Listing URL
+              </button>
+            </div>
+
+            {s.batchProgress && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="px-3 py-1.5 rounded-lg bg-[#1d4ed8] text-[#ffffff] text-sm font-extrabold"
+              >
+                Auditing Item {s.batchProgress.current} of {s.batchProgress.total}...
+              </div>
+            )}
+          </div>
+
+          {s.inputMode === 'photos' ? (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <input
-                ref={fileInputRef}
+                ref={s.fileInputRef}
                 type="file"
                 accept="image/*"
                 multiple
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
-            {images.length > 0 && (
-              <div className="grid grid-cols-4 gap-2">
-                {images.map((img, idx) => (
-                  <div key={idx} className="relative">
-                    <img
-                      src={img.preview}
-                      alt={`Evidence ${idx + 1}`}
-                      className="w-full h-16 object-cover rounded-lg border-2 border-slate-950"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
-                      style={{ backgroundColor: "#b91c1c", color: "#ffffff" }}
-                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full flex items-center justify-center border border-slate-950 cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          <input
-            type="url"
-            value={listingUrl}
-            onChange={(e) => handleUrlChange(e.target.value)}
-            placeholder={`${marketCfg.host}/itm/... or Vinted / Depop link`}
-            className="w-full px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
-          />
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <input
-            type="text"
-            value={itemHint}
-            onChange={(e) => setItemHint(e.target.value)}
-            placeholder="Item name (e.g. Nike Dunk Low Panda)"
-            className="sm:col-span-2 px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
-          />
-          <input
-            type="number"
-            value={askingPrice}
-            onChange={(e) => setAskingPrice(e.target.value)}
-            placeholder={`Asking (${currencyCfg.symbol})`}
-            className="px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <p className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1">
-            <Sparkles className="w-3.5 h-3.5 text-blue-700" /> Quick-Test Listing Samples
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_DEMOS.map((demo) => (
-              <button
-                key={demo.label}
-                type="button"
-                onClick={() => {
-                  setItemHint(demo.hint);
-                  setAskingPrice(String(demo.price));
+                onChange={(e) => {
+                  const chosen = Array.from(e.target.files || []).slice(0, 20);
+                  s.setFiles(chosen);
                 }}
-                style={{ backgroundColor: "#f1f5f9", color: "#090d16" }}
-                className="px-2.5 py-1 rounded-lg border border-slate-950 text-[11px] font-extrabold cursor-pointer"
+                className="flex-1 text-sm font-semibold text-[#090d16] file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-2 file:border-[#090d16] file:bg-[#f1f5f9] file:text-[#090d16] file:font-extrabold hover:file:bg-[#e2e8f0]"
+              />
+              <button
+                type="button"
+                disabled={s.isAnalyzing || s.files.length === 0}
+                onClick={s.runDirectScan}
+                className="px-5 py-2.5 rounded-lg bg-[#1d4ed8] text-[#ffffff] font-extrabold text-sm disabled:opacity-50"
               >
-                {currencyCfg.symbol}
-                {demo.label}
+                {s.isAnalyzing ? 'Scanning...' : `Run Photo Audit (${s.files.length}/20)`}
               </button>
-            ))}
-          </div>
-        </div>
-
-        {scanError && (
-          <div className="p-3 rounded-xl bg-rose-50 border-2 border-rose-700 text-rose-950 text-xs font-black">
-            {scanError}
-          </div>
-        )}
-
-        {analyzing ? (
-          <div
-            style={{ backgroundColor: "#0f172a", color: "#ffffff" }}
-            className="p-5 rounded-xl text-center space-y-2 border-2 border-slate-950"
-          >
-            <Loader2 className="w-6 h-6 animate-spin mx-auto text-emerald-400" />
-            {batchProgress ? (
-              <>
-                <p className="text-sm font-black">
-                  Auditing Item {batchProgress.currentIndex + 1} of {batchProgress.total}...
-                </p>
-                <p className="text-xs font-bold text-slate-300 truncate px-2">
-                  {batchProgress.currentTitle}
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-sm font-black">
-                  {passStep === 1
-                    ? "Inspecting logo typography & alignment..."
-                    : passStep === 2
-                    ? "Checking stitching density & material weave..."
-                    : passStep === 3
-                    ? "Verifying serial & care tag kerning..."
-                    : `Benchmarking ${currencyCfg.label} fair market value...`}
-                </p>
-                <p className="text-[11px] font-extrabold uppercase tracking-widest text-emerald-400">
-                  {passStep} / 4 FORENSIC PASS
-                </p>
-              </>
-            )}
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => handleStartScan()}
-            style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-            className="w-full py-3.5 rounded-xl font-black text-sm uppercase tracking-wider border-2 border-slate-950 shadow-[2px_2px_0px_#0f172a] cursor-pointer"
-          >
-            Run AI Authenticity Check ({scansRemaining} Left)
-          </button>
-        )}
-      </section>
-
-      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3">
-        <button
-          type="button"
-          onClick={() => setRangeFinderOpen(!rangeFinderOpen)}
-          className="w-full flex items-center justify-between text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4 text-blue-700 stroke-[2.5]" />
-            <div>
-              <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-950">
-                AUTHENTICITY SCORE RANGE FINDER (0–1000)
-              </h2>
-              <p className="text-[11px] font-bold text-slate-700">
-                Pick a product type + target Authenticity Index band to filter listings.
-              </p>
             </div>
-          </div>
-          {rangeFinderOpen ? (
-            <ChevronUp className="w-4 h-4 text-slate-950 shrink-0" />
           ) : (
-            <ChevronDown className="w-4 h-4 text-slate-950 shrink-0" />
-          )}
-        </button>
-
-        {rangeFinderOpen && (
-          <div className="pt-2 border-t-2 border-slate-200 space-y-3">
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">
-                1. PRODUCT CATEGORY
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {PRODUCT_TYPE_PRESETS.map((ptype) => {
-                  const active = rangeProductType === ptype;
-                  return (
-                    <button
-                      key={ptype}
-                      type="button"
-                      onClick={() => setRangeProductType(ptype)}
-                      style={{
-                        backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
-                        color: active ? "#ffffff" : "#090d16",
-                      }}
-                      className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
-                    >
-                      {ptype}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">
-                2. TARGET AUTHENTICITY SCORE BAND ({minAuthScore} – {maxAuthScore})
-              </p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {SCORE_BAND_PRESETS.map((band) => {
-                  const active = minAuthScore === band.min && maxAuthScore === band.max;
-                  return (
-                    <button
-                      key={band.label}
-                      type="button"
-                      onClick={() => {
-                        setMinAuthScore(band.min);
-                        setMaxAuthScore(band.max);
-                      }}
-                      style={{
-                        backgroundColor: active ? "#1d4ed8" : "#f1f5f9",
-                        color: active ? "#ffffff" : "#090d16",
-                      }}
-                      className="px-2.5 py-2 rounded-xl text-[11px] font-black border border-slate-950 text-left cursor-pointer"
-                    >
-                      {band.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-700 mb-1">
-                    Min Score (0–1000)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={1000}
-                    value={minAuthScore}
-                    onChange={(e) =>
-                      setMinAuthScore(Math.max(0, Math.min(1000, Number(e.target.value) || 0)))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-white border-2 border-slate-950 text-xs font-black text-slate-950"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-700 mb-1">
-                    Max Score (0–1000)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={1000}
-                    value={maxAuthScore}
-                    onChange={(e) =>
-                      setMaxAuthScore(Math.max(0, Math.min(1000, Number(e.target.value) || 0)))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-white border-2 border-slate-950 text-xs font-black text-slate-950"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <input
-                type="text"
-                value={rangeKeyword}
-                onChange={(e) => setRangeKeyword(e.target.value)}
-                placeholder="Optional brand/model (e.g. Jordan 1, Rolex, Prada)"
-                className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-white border-2 border-slate-950 text-xs font-bold text-slate-950"
+                type="url"
+                value={s.listingUrl}
+                onChange={(e) => s.setListingUrl(e.target.value)}
+                placeholder="https://ebay.co.uk..."
+                className="flex-1 bg-[#ffffff] text-[#090d16] border-2 border-[#090d16] rounded-lg px-3.5 py-2 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1d4ed8]"
               />
               <button
                 type="button"
-                onClick={handleRunRangeFinder}
-                style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                className="px-4 py-2.5 rounded-xl text-xs font-black border-2 border-slate-950 shrink-0 cursor-pointer"
-              >
-                Find Matches
-              </button>
-            </div>
-
-            {rangeFilterActive && (
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-blue-50 border border-slate-950 text-xs font-black text-slate-950">
-                <span>
-                  Active Band: {minAuthScore}–{maxAuthScore} / 1000
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setRangeFilterActive(false)}
-                  className="text-blue-800 underline cursor-pointer"
-                >
-                  Clear Filter
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      <section className="bg-white border-2 border-slate-950 rounded-2xl p-4 sm:p-5 shadow-[3px_3px_0px_#0f172a] space-y-3.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
-            <Search className="w-4 h-4 stroke-[2.5] text-blue-700" /> LIVE {marketCfg.regionLabel.toUpperCase()} SEARCH
-          </h2>
-          <span
-            style={{ backgroundColor: "#065f46", color: "#ffffff" }}
-            className="px-2.5 py-1 rounded-full text-[10px] font-black tracking-wide"
-          >
-            {marketCfg.ebayId} LIVE
-          </span>
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setRangeFilterActive(false);
-            handleEbaySearch();
-          }}
-          className="flex gap-2"
-        >
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search ${marketCfg.regionLabel} (e.g. Prada bag, Dunk Low)...`}
-            className="flex-1 min-w-0 px-3.5 py-3 rounded-xl bg-white text-slate-950 placeholder-slate-500 font-bold text-sm border-2 border-slate-950"
-          />
-          <button
-            type="submit"
-            disabled={ebayLoading}
-            style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-            className="px-4 py-3 rounded-xl font-black text-sm border-2 border-slate-950 shrink-0 cursor-pointer"
-          >
-            {ebayLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Search"}
-          </button>
-        </form>
-
-        <div className="flex flex-wrap gap-1.5">
-          {["All", "Sneakers", "Designer Bags", "Watches", "Streetwear"].map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(cat)}
-              style={{
-                backgroundColor: selectedCategory === cat ? "#1d4ed8" : "#f1f5f9",
-                color: selectedCategory === cat ? "#ffffff" : "#090d16",
-              }}
-              className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
-            >
-              {cat}
-            </button>
-          ))}
-          {["All Brands", "Nike", "Louis Vuitton", "Prada", "Rolex", "Stone Island"].map(
-            (brand) => (
-              <button
-                key={brand}
-                type="button"
-                onClick={() => setSelectedBrand(brand)}
-                style={{
-                  backgroundColor: selectedBrand === brand ? "#1d4ed8" : "#f1f5f9",
-                  color: selectedBrand === brand ? "#ffffff" : "#090d16",
-                }}
-                className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
-              >
-                {brand}
-              </button>
-            )
-          )}
-          {["All", "New", "Pre-owned"].map((cond) => (
-            <button
-              key={cond}
-              type="button"
-              onClick={() => setSelectedCondition(cond)}
-              style={{
-                backgroundColor: selectedCondition === cond ? "#1d4ed8" : "#f1f5f9",
-                color: selectedCondition === cond ? "#ffffff" : "#090d16",
-              }}
-              className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950 cursor-pointer"
-            >
-              {cond}
-            </button>
-          ))}
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            aria-label="Sort eBay listings"
-            style={{ backgroundColor: "#f1f5f9", color: "#090d16" }}
-            className="px-2.5 py-1 rounded-full text-xs font-black border border-slate-950"
-          >
-            <option value="bestMatch">Sort: Best Match</option>
-            <option value="price">Price: Lowest First</option>
-            <option value="-price">Price: Highest First</option>
-            <option value="newlyListed">Newly Listed</option>
-          </select>
-        </div>
-
-        {medianPrice > 0 && (
-          <div className="p-3 rounded-xl bg-blue-50 border-2 border-slate-950 flex items-center justify-between gap-2 text-xs font-black text-slate-950">
-            <span>
-              {marketCfg.regionLabel} Median: {localFormatMoney(medianPrice, currency)}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={toggleSelectAllDisplayed}
-                className="underline text-blue-800 cursor-pointer"
-              >
-                {selectedItemsList.length > 0 ? "Clear Selection" : "Select All"}
-              </button>
-              <span className="text-blue-800">{displayedEbayItems.length} Shown</span>
-            </div>
-          </div>
-        )}
-
-        {selectedItemsList.length > 0 && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 border-2 border-slate-950 flex items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-black text-slate-950">
-                {selectedItemsList.length} Item{selectedItemsList.length > 1 ? "s" : ""} Selected
-              </p>
-              <p className="text-[11px] font-bold text-slate-700">
-                Audits all selected listings &amp; saves every report to My Vault
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={analyzing}
-              onClick={handleBatchAuditSelected}
-              style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-              className="px-3.5 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-slate-950 shrink-0 cursor-pointer"
-            >
-              <Layers className="w-4 h-4" />
-              Batch Audit ({selectedItemsList.length})
-            </button>
-          </div>
-        )}
-
-        {ebayNotice && (
-          <div className="p-3 rounded-xl bg-amber-50 border-2 border-amber-600 text-slate-950 text-xs font-bold flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0" />
-              {ebayNotice}
-            </span>
-            <a
-              href={`${marketCfg.host}/sch/i.html?_nkw=${encodeURIComponent(
-                searchQuery || "designer"
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-black text-blue-800 shrink-0"
-            >
-              {marketCfg.regionLabel} ↗
-            </a>
-          </div>
-        )}
-
-        {displayedEbayItems.length > 0 && (
-          <div className="grid grid-cols-2 gap-2.5">
-            {displayedEbayItems.map((item) => {
-              const price = Number(item.price || 0);
-              const suspicious = medianPrice > 0 && price < medianPrice * 0.55;
-              const isSelected = !!selectedIds[item.id];
-              const estScore = item.estimatedScore ?? 680;
-              return (
-                <div
-                  key={item.id}
-                  className={`border-2 rounded-xl overflow-hidden bg-white flex flex-col justify-between transition-all ${
-                    isSelected
-                      ? "border-blue-700 ring-2 ring-blue-700"
-                      : "border-slate-950"
-                  }`}
-                >
-                  <div>
-                    <div className="relative">
-                      <img
-                        src={
-                          item.image ||
-                          `https://placehold.co/300x220/f1f5f9/0f172a?text=${encodeURIComponent(
-                            marketCfg.regionLabel
-                          )}`
-                        }
-                        alt={item.title}
-                        className="w-full h-32 object-cover border-b border-slate-300"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => toggleSelectItem(item.id)}
-                        aria-label={`Select ${item.title} for batch audit`}
-                        style={{
-                          backgroundColor: isSelected ? "#1d4ed8" : "#ffffff",
-                          color: isSelected ? "#ffffff" : "#090d16",
-                        }}
-                        className="absolute top-2 left-2 p-1.5 rounded-lg border-2 border-slate-950 shadow-sm cursor-pointer"
-                      >
-                        {isSelected ? (
-                          <CheckSquare className="w-4 h-4" />
-                        ) : (
-                          <Square className="w-4 h-4" />
-                        )}
-                      </button>
-                      <span
-                        className={`absolute bottom-2 right-2 px-2 py-0.5 rounded-md border border-slate-950 text-[10px] font-black ${
-                          estScore >= 750
-                            ? "bg-emerald-200 text-slate-950"
-                            : estScore >= 450
-                            ? "bg-amber-200 text-slate-950"
-                            : "bg-rose-200 text-slate-950"
-                        }`}
-                      >
-                        Index ~{estScore}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 space-y-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          style={{ backgroundColor: "#0f172a", color: "#ffffff" }}
-                          className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase truncate"
-                        >
-                          {item.condition}
-                        </span>
-                        {suspicious && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 text-[9px] font-black shrink-0">
-                            LOW PRICE
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs font-extrabold text-slate-950 line-clamp-2">
-                        {item.title}
-                      </p>
-                      <p className="text-sm font-black text-slate-950">
-                        {localFormatMoney(price, currency)}
-                      </p>
-                      {item.seller?.username && (
-                        <p className="text-[10px] font-bold text-slate-700 flex items-center gap-1 truncate">
-                          <Star className="w-3 h-3 text-amber-600 shrink-0" />
-                          <span>
-                            {item.seller.username}
-                            {item.seller.feedbackPercentage
-                              ? ` (${item.seller.feedbackPercentage}%)`
-                              : ""}
-                          </span>
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="p-2.5 pt-0 flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleStartScan(item.title, price)}
-                      style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                      className="flex-1 py-1.5 rounded-lg text-[11px] font-black border border-slate-950 cursor-pointer"
-                    >
-                      Audit Listing
-                    </button>
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Open on ${marketCfg.regionLabel}`}
-                      className="p-1.5 rounded-lg border border-slate-950 text-slate-950 bg-white hover:bg-slate-100"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-};
+                disabled={s.isAnalyzing || !s.listingUrl.trim()}
+                onClick={s.runDirectScan}
