@@ -251,7 +251,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         });
         return;
       } catch {
-        // Fallback to clipboard
       }
     }
     await navigator.clipboard?.writeText(text);
@@ -321,7 +320,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </div>
       )}
 
-      {/* BATCH REPORT SWITCHER */}
       {batchReports.length > 1 && (
         <section className="bg-white rounded-2xl p-4 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-2.5">
           <div className="flex items-center justify-between">
@@ -376,7 +374,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </section>
       )}
 
-      {/* DETAIL LEVEL TOGGLE BAR */}
       <section className="bg-white rounded-2xl p-3 border-2 border-slate-950 shadow-[3px_3px_0px_#0f172a] space-y-2">
         <div className="flex items-center justify-between px-1">
           <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
@@ -408,7 +405,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </div>
       </section>
 
-      {/* STEP 1: VERDICT, CONFIDENCE RING & AUTHENTICITY INDEX (0 - 1000) */}
       <section
         className={`rounded-2xl p-6 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-5 ${
           isReplica
@@ -562,7 +558,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </div>
       </section>
 
-      {/* STEP 2: PRICE INTELLIGENCE & FAIR MARKET VALUE */}
       <section className="bg-white rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-black uppercase tracking-wider text-slate-950 flex items-center gap-1.5">
@@ -749,7 +744,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         )}
       </section>
 
-      {/* STEP 3: THE EVIDENCE (VERIFIED DETAILS & RED FLAGS) */}
       <section className="bg-white rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-3.5">
         <h3 className="text-xs font-black uppercase tracking-wider text-slate-950">
           THE EVIDENCE
@@ -808,7 +802,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </div>
       </section>
 
-      {/* STEP 4: COMPONENT BREAKDOWN & THREAT METER */}
       {showStandardOrFull && (
         <section className="bg-white rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-4">
           <div className="flex items-center justify-between">
@@ -919,7 +912,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </section>
       )}
 
-      {/* STEP 5: BUYER PROTECTION GUARDRAILS & SELLER QUESTIONS */}
       {showStandardOrFull && (
         <section className="bg-white rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-4">
           <div className="flex items-center justify-between">
@@ -1014,7 +1006,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </section>
       )}
 
-      {/* FIND ME A REAL ONE & MODEL PRESETS */}
       {showFullOnly && (
         <>
           <section className="bg-emerald-50 rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-3.5">
@@ -1093,7 +1084,6 @@ export const ForensicReportCard: React.FC<ForensicReportCardProps> = ({
         </>
       )}
 
-      {/* STEP 6: ACTION BAR & SECURITY SEAL */}
       <section className="bg-white rounded-2xl p-5 border-2 border-slate-950 shadow-[4px_4px_0px_#0f172a] space-y-3">
         <div className="grid grid-cols-2 gap-2.5">
           <button
