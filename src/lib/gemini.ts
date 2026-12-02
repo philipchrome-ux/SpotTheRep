@@ -1,458 +1,153 @@
-import { GoogleGenerativeAI, SchemaType } from "@google/generative-ai";
+import { GoogleGenerativeAI } from '@google/generative-ai';
 
-export type EngineMode = "flash" | "forensic" | "claude" | "consensus";
-
-export type CurrencyCode = "GBP" | "USD" | "EUR" | "AUD" | "CAD";
-export type SupportedCurrency = CurrencyCode;
-
-export type MarketplaceId =
-  | "EBAY_GB"
-  | "EBAY_US"
-  | "EBAY_DE"
-  | "EBAY_AU"
-  | "EBAY_CA";
+export type CurrencyCode = 'GBP' | 'USD' | 'EUR' | 'AUD' | 'CAD' | 'JPY';
+export type EngineMode = 'fast' | 'deep';
 
 export interface CurrencyConfig {
   code: CurrencyCode;
   symbol: string;
-  label: string;
-  regionName: string;
-  marketplace: MarketplaceId;
-  ebayDomain: string;
   rateFromGBP: number;
+  locale: string;
 }
 
-export const SUPPORTED_CURRENCIES_MAP: Record<CurrencyCode, CurrencyConfig> = {
-  GBP: {
-    code: "GBP",
-    symbol: "£",
-    label: "UK (£ GBP)",
-    regionName: "UK",
-    marketplace: "EBAY_GB",
-    ebayDomain: "https://www.ebay.co.uk",
-    rateFromGBP: 1,
-  },
-  USD: {
-    code: "USD",
-    symbol: "$",
-    label: "US ($ USD)",
-    regionName: "US",
-    marketplace: "EBAY_US",
-    ebayDomain: "https://www.ebay.com",
-    rateFromGBP: 1.28,
-  },
-  EUR: {
-    code: "EUR",
-    symbol: "€",
-    label: "EU (€ EUR)",
-    regionName: "EU",
-    marketplace: "EBAY_DE",
-    ebayDomain: "https://www.ebay.de",
-    rateFromGBP: 1.17,
-  },
-  AUD: {
-    code: "AUD",
-    symbol: "A$",
-    label: "AU (A$ AUD)",
-    regionName: "Australia",
-    marketplace: "EBAY_AU",
-    ebayDomain: "https://www.ebay.com.au",
-    rateFromGBP: 1.95,
-  },
-  CAD: {
-    code: "CAD",
-    symbol: "C$",
-    label: "CA (C$ CAD)",
-    regionName: "Canada",
-    marketplace: "EBAY_CA",
-    ebayDomain: "https://www.ebay.ca",
-    rateFromGBP: 1.78,
-  },
-};
+export const SUPPORTED_CURRENCIES: CurrencyConfig[] = [
+  { code: 'USD', symbol: '$', rateFromGBP: 1.27, locale: 'en-US' },
+  { code: 'GBP', symbol: '£', rateFromGBP: 1.0, locale: 'en-GB' },
+  { code: 'EUR', symbol: '€', rateFromGBP: 1.17, locale: 'de-DE' },
+  { code: 'AUD', symbol: 'A$', rateFromGBP: 1.94, locale: 'en-AU' },
+  { code: 'CAD', symbol: 'C$', rateFromGBP: 1.76, locale: 'en-CA' },
+  { code: 'JPY', symbol: '¥', rateFromGBP: 192.0, locale: 'ja-JP' },
+];
 
-export const SUPPORTED_CURRENCIES: CurrencyConfig[] = Object.values(
-  SUPPORTED_CURRENCIES_MAP
-);
-
-export function getCurrencyConfig(code?: string): CurrencyConfig {
-  if (code && code in SUPPORTED_CURRENCIES_MAP) {
-    return SUPPORTED_CURRENCIES_MAP[code as CurrencyCode];
-  }
-  return SUPPORTED_CURRENCIES_MAP.GBP;
+export function getCurrencyConfig(code: CurrencyCode): CurrencyConfig {
+  return SUPPORTED_CURRENCIES.find((c) => c.code === code) || SUPPORTED_CURRENCIES[0];
 }
 
-export function convertFromGBP(
-  amountGBP: number,
-  targetCurrency: CurrencyCode = "GBP"
-): number {
-  const cfg = getCurrencyConfig(targetCurrency);
-  return Math.round(amountGBP * cfg.rateFromGBP * 100) / 100;
+export function convertFromGBP(amountGBP: number, target: CurrencyCode): number {
+  const cfg = getCurrencyConfig(target);
+  return amountGBP * cfg.rateFromGBP;
 }
 
-export function convertToGBP(
-  amountLocal: number,
-  sourceCurrency: CurrencyCode = "GBP"
-): number {
-  const cfg = getCurrencyConfig(sourceCurrency);
-  if (!cfg.rateFromGBP) return amountLocal;
-  return Math.round((amountLocal / cfg.rateFromGBP) * 100) / 100;
+export function convertToGBP(amount: number, source: CurrencyCode): number {
+  const cfg = getCurrencyConfig(source);
+  return amount / cfg.rateFromGBP;
 }
 
-export function formatMoney(
-  amount: number | undefined | null,
-  currency: CurrencyCode = "GBP",
-  decimals = 0
-): string {
-  if (typeof amount !== "number" || Number.isNaN(amount)) return "";
+export function formatMoney(amountGBP: number, currency: CurrencyCode): string {
   const cfg = getCurrencyConfig(currency);
-  const formatted = amount.toLocaleString("en-GB", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-  return `${cfg.symbol}${formatted}`;
+  const converted = convertFromGBP(amountGBP, currency);
+  return new Intl.NumberFormat(cfg.locale, {
+    style: 'currency',
+    currency: cfg.code,
+    maximumFractionDigits: currency === 'JPY' ? 0 : 2,
+  }).format(converted);
 }
 
-export interface ForensicComponentCheck {
-  component: string;
-  status: "Pass" | "Warning" | "Fail";
-  notes: string;
+export interface EvidenceMarker {
+  category: string;
+  observation: string;
+  status: 'pass' | 'warning' | 'fail';
 }
 
-export interface SoldCompItem {
-  title: string;
-  condition: string;
-  soldPriceGBP: number;
-  soldPriceLocal?: number;
-  dateLabel: string;
+export interface PriceAnalysis {
+  listingPriceGBP: number;
+  marketAverageGBP: number;
+  marketLowGBP: number;
+  marketHighGBP: number;
+  verdict: string;
+  explanation: string;
 }
 
 export interface ForensicResult {
-  caseId: string;
-  identifiedItemName: string;
-  verdict: "AUTHENTIC" | "REPLICA" | "INCONCLUSIVE";
-  confidenceScore: number;
-  authenticityScore: number;
+  identifiedItem: string;
+  category: string;
+  authenticityScore: number; // 0 to 1000
+  verdict: 'AUTHENTIC' | 'CAUTION' | 'HIGH RISK';
+  confidenceLevel: 'High' | 'Medium' | 'Low';
   summary: string;
-  currency?: CurrencyCode;
-  currencyCode?: CurrencyCode;
-  marketplaceLabel?: string;
-  askingPriceLocal?: number;
-  fairMarketValueLocal?: number;
-  rrpLocal?: number;
-  secondhandLowLocal?: number;
-  secondhandHighLocal?: number;
-  negotiationOfferLocal?: number;
-  resaleProfitEstimateLocal?: number;
-  fairMarketValueGBP?: number;
-  rrpGBP?: number;
-  secondhandLowGBP?: number;
-  secondhandHighGBP?: number;
-  valueForMoneyScore?: number;
-  sixMonthTrend?: number[];
-  recentSoldComps?: SoldCompItem[];
-  priceAnomalyWarning?: string;
-  stockPhotoStatus?: string;
-  sellerRiskNote?: string;
-  negotiationOfferGBP?: number;
-  negotiationMessage?: string;
-  resaleProfitEstimateGBP?: number;
-  passedChecks: string[];
+  evidenceMarkers: EvidenceMarker[];
   redFlags: string[];
-  componentBreakdown: ForensicComponentCheck[];
-  sellerQuestions: string[];
+  positiveSignals: string[];
+  priceAnalysis?: PriceAnalysis;
+  sellerRiskNotes: string;
+  recommendedNextSteps: string[];
+  disputeEvidenceText: string;
 }
 
-export interface AnalyzeItemInput {
-  imageBase64?: string | null;
-  mimeType?: string;
-  images?: { base64: string; mime: string }[];
-  itemHint?: string;
-  askingPriceGBP?: number;
-  askingPriceLocal?: number;
-  currency?: CurrencyCode;
-  marketplaceLabel?: string;
-  engineMode?: EngineMode;
-}
-
-export interface BatchAuditCandidate {
-  id?: string;
-  title: string;
-  price?: number;
-  askingPriceLocal?: number;
-  currency?: CurrencyCode;
-  condition?: string;
-  image?: string | null;
-  imageUrl?: string | null;
+export interface AuditInput {
+  title?: string;
+  description?: string;
+  priceGBP?: number;
+  sellerName?: string;
+  sellerFeedbackScore?: number;
+  sellerFeedbackPercent?: string;
   listingUrl?: string;
-  imageBase64?: string | null;
-  mimeType?: string;
-  marketplaceLabel?: string;
+  condition?: string;
+  category?: string;
+  imageBase64List?: { data: string; mimeType: string }[];
+  mode?: EngineMode;
 }
 
-export interface BatchProgressUpdate {
-  completed?: number;
-  currentIndex: number;
-  total: number;
-  currentTitle: string;
-  latestResult?: ForensicResult;
-  completedReports?: ForensicResult[];
-}
+const SYSTEM_PROMPT = `You are SpotTheRep, a global forensic authentication and counterfeit-detection AI covering ALL product categories (electronics, luxury goods, sneakers, watches, trading cards, collectibles, auto parts, cosmetics, tools, instruments, and apparel).
+Analyze the provided listing details and/or images objectively without geographic or brand bias.
+Return ONLY valid JSON matching this exact schema:
+{
+  "identifiedItem": "string",
+  "category": "string",
+  "authenticityScore": 0,
+  "verdict": "AUTHENTIC | CAUTION | HIGH RISK",
+  "confidenceLevel": "High | Medium | Low",
+  "summary": "string",
+  "evidenceMarkers": [
+    { "category": "string", "observation": "string", "status": "pass | warning | fail" }
+  ],
+  "redFlags": ["string"],
+  "positiveSignals": ["string"],
+  "priceAnalysis": {
+    "listingPriceGBP": 0,
+    "marketAverageGBP": 0,
+    "marketLowGBP": 0,
+    "marketHighGBP": 0,
+    "verdict": "string",
+    "explanation": "string"
+  },
+  "sellerRiskNotes": "string",
+  "recommendedNextSteps": ["string"],
+  "disputeEvidenceText": "string"
+}`;
 
-const API_KEY =
-  import.meta.env.VITE_GEMINI_API_KEY ||
-  import.meta.env.VITE_GOOGLE_API_KEY ||
-  "";
-
-function generateCaseId(): string {
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `STR-2026-${num}`;
-}
-
-async function compressImageBase64(
-  base64Input: string,
-  mimeType = "image/jpeg",
-  maxDimension = 1024,
-  quality = 0.8
-): Promise<{ data: string; mimeType: string }> {
-  const rawBase64 = base64Input.includes(",")
-    ? base64Input.split(",")[1]
-    : base64Input;
-
-  if (typeof document === "undefined" || typeof Image === "undefined") {
-    return { data: rawBase64, mimeType };
+export async function analyzeItemAuthenticity(input: AuditInput): Promise<ForensicResult> {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('Missing VITE_GEMINI_API_KEY in environment configuration.');
   }
 
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let { width, height } = img;
-        if (
-          width <= maxDimension &&
-          height <= maxDimension &&
-          rawBase64.length < 350000
-        ) {
-          resolve({ data: rawBase64, mimeType });
-          return;
-        }
-        if (width > height && width > maxDimension) {
-          height = Math.round((height * maxDimension) / width);
-          width = maxDimension;
-        } else if (height > maxDimension) {
-          width = Math.round((width * maxDimension) / height);
-          height = maxDimension;
-        }
-
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve({ data: rawBase64, mimeType });
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        const compressedDataUrl = canvas.toDataURL("image/jpeg", quality);
-        resolve({
-          data: compressedDataUrl.split(",")[1],
-          mimeType: "image/jpeg",
-        });
-      } catch {
-        resolve({ data: rawBase64, mimeType });
-      }
-    };
-    img.onerror = () => resolve({ data: rawBase64, mimeType });
-    img.src = base64Input.startsWith("data:")
-      ? base64Input
-      : `data:${mimeType};base64,${rawBase64}`;
-  });
-}
-
-async function runGeminiAttempt(
-  genAI: GoogleGenerativeAI,
-  modelName: string,
-  parts: any[],
-  timeoutMs = 28000
-): Promise<string> {
+  const genAI = new GoogleGenerativeAI(apiKey);
+  const modelName = input.mode === 'deep' ? 'gemini-2.5-pro' : 'gemini-2.5-flash';
   const model = genAI.getGenerativeModel({
     model: modelName,
     generationConfig: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: SchemaType.OBJECT,
-        properties: {
-          identifiedItemName: { type: SchemaType.STRING },
-          verdict: {
-            type: SchemaType.STRING,
-            enum: ["AUTHENTIC", "REPLICA", "INCONCLUSIVE"],
-          },
-          confidenceScore: { type: SchemaType.NUMBER },
-          authenticityScore: { type: SchemaType.NUMBER },
-          summary: { type: SchemaType.STRING },
-          fairMarketValueLocal: { type: SchemaType.NUMBER },
-          rrpLocal: { type: SchemaType.NUMBER },
-          secondhandLowLocal: { type: SchemaType.NUMBER },
-          secondhandHighLocal: { type: SchemaType.NUMBER },
-          valueForMoneyScore: { type: SchemaType.NUMBER },
-          sixMonthTrend: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.NUMBER },
-          },
-          recentSoldComps: {
-            type: SchemaType.ARRAY,
-            items: {
-              type: SchemaType.OBJECT,
-              properties: {
-                title: { type: SchemaType.STRING },
-                condition: { type: SchemaType.STRING },
-                soldPriceLocal: { type: SchemaType.NUMBER },
-                dateLabel: { type: SchemaType.STRING },
-              },
-              required: ["title", "condition", "soldPriceLocal", "dateLabel"],
-            },
-          },
-          priceAnomalyWarning: { type: SchemaType.STRING },
-          stockPhotoStatus: { type: SchemaType.STRING },
-          sellerRiskNote: { type: SchemaType.STRING },
-          negotiationOfferLocal: { type: SchemaType.NUMBER },
-          negotiationMessage: { type: SchemaType.STRING },
-          resaleProfitEstimateLocal: { type: SchemaType.NUMBER },
-          passedChecks: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.STRING },
-          },
-          redFlags: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.STRING },
-          },
-          componentBreakdown: {
-            type: SchemaType.ARRAY,
-            items: {
-              type: SchemaType.OBJECT,
-              properties: {
-                component: { type: SchemaType.STRING },
-                status: {
-                  type: SchemaType.STRING,
-                  enum: ["Pass", "Warning", "Fail"],
-                },
-                notes: { type: SchemaType.STRING },
-              },
-              required: ["component", "status", "notes"],
-            },
-          },
-          sellerQuestions: {
-            type: SchemaType.ARRAY,
-            items: { type: SchemaType.STRING },
-          },
-        },
-        required: [
-          "identifiedItemName",
-          "verdict",
-          "confidenceScore",
-          "authenticityScore",
-          "summary",
-          "fairMarketValueLocal",
-          "rrpLocal",
-          "secondhandLowLocal",
-          "secondhandHighLocal",
-          "valueForMoneyScore",
-          "sixMonthTrend",
-          "recentSoldComps",
-          "priceAnomalyWarning",
-          "stockPhotoStatus",
-          "sellerRiskNote",
-          "negotiationOfferLocal",
-          "negotiationMessage",
-          "resaleProfitEstimateLocal",
-          "passedChecks",
-          "redFlags",
-          "componentBreakdown",
-          "sellerQuestions",
-        ],
-      },
+      responseMimeType: 'application/json',
+      temperature: 0.2,
     },
   });
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const parts: any[] = [
+    { text: SYSTEM_PROMPT },
+    {
+      text: `Audit Request Payload:
+- Title: ${input.title || 'Not provided'}
+- Category: ${input.category || 'General'}
+- Condition: ${input.condition || 'Not specified'}
+- Listing Price (GBP equivalent): ${typeof input.priceGBP === 'number' ? input.priceGBP : 'Unknown'}
+- Seller: ${input.sellerName || 'Unknown'} (Feedback: ${input.sellerFeedbackPercent || 'N/A'}, Score: ${input.sellerFeedbackScore ?? 'N/A'})
+- Listing URL: ${input.listingUrl || 'N/A'}
+- Additional Notes/Description: ${input.description || 'None provided'}`,
+    },
+  ];
 
-  try {
-    const result = await model.generateContent(parts, {
-      signal: controller.signal,
-    } as any);
-    return result.response.text();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function analyzeItemAuthenticity(
-  input: AnalyzeItemInput
-): Promise<ForensicResult> {
-  const {
-    imageBase64,
-    mimeType,
-    images = [],
-    itemHint = "",
-    askingPriceGBP,
-    askingPriceLocal,
-    currency = "GBP",
-    marketplaceLabel,
-    engineMode = "forensic",
-  } = input;
-
-  if (!API_KEY) {
-    throw new Error(
-      "Missing VITE_GEMINI_API_KEY in environment variables. Add it in Vercel Project Settings."
-    );
-  }
-
-  const currencyCfg = getCurrencyConfig(currency);
-  const effectiveLocalPrice =
-    typeof askingPriceLocal === "number"
-      ? askingPriceLocal
-      : typeof askingPriceGBP === "number"
-      ? convertFromGBP(askingPriceGBP, currencyCfg.code)
-      : undefined;
-
-  const genAI = new GoogleGenerativeAI(API_KEY);
-
-  const rawImageList: { base64: string; mime: string }[] =
-    images.length > 0
-      ? images.slice(0, 20)
-      : imageBase64
-      ? [{ base64: imageBase64, mime: mimeType || "image/jpeg" }]
-      : [];
-
-  const compressedImages = await Promise.all(
-    rawImageList.map((img) =>
-      compressImageBase64(img.base64, img.mime || "image/jpeg")
-    )
-  );
-
-  const prompt = `You are SpotTheRep, an expert luxury, watch, clothing, footwear, handbag, and streetwear forensic authentication AI serving global resale marketplaces.
-Target marketplace & currency: ${currencyCfg.regionName} (${currencyCfg.code} ${currencyCfg.symbol}).
-Analyze the submitted item across all ${compressedImages.length} attached photo(s) ${
-    itemHint ? `(User hint / listing title: "${itemHint}")` : ""
-  } ${
-    typeof effectiveLocalPrice === "number"
-      ? `(Seller asking price: ${currencyCfg.symbol}${effectiveLocalPrice} ${currencyCfg.code})`
-      : ""
-  }.
-Audit mode: ${engineMode.toUpperCase()}.
-
-Evaluate thoroughly:
-1. Logo typography, font weight, kerning, and emblem alignment across every angle.
-2. Inner wash/care tags, CLG/Certilogo codes, serial stamps, date codes, and hangtag attachment methods.
-3. Stitching density, seam symmetry, hardware engraving, and material weave/grain.
-4. ${currencyCfg.regionName} retail price (RRP in ${currencyCfg.code}), ${currencyCfg.regionName} secondhand market range (low–high in ${currencyCfg.code}), 6-month trend points in ${currencyCfg.code}, 3 realistic ${currencyCfg.regionName} sold comps in ${currencyCfg.code}, value-for-money score (1-10), smart buyer counter-offer (${currencyCfg.symbol}${currencyCfg.code}), ready-to-send polite negotiation message, and estimated flip profit (${currencyCfg.symbol}${currencyCfg.code}).
-5. Photo origin check (authentic handheld seller photos vs stock/studio photos) and seller risk notes.
-
-Return strictly valid JSON matching the schema. All monetary numbers must be denominated in ${currencyCfg.code} (${currencyCfg.symbol}).`;
-
-  const parts: any[] = [{ text: prompt }];
-  for (const img of compressedImages) {
-    if (img.data) {
+  if (input.imageBase64List && input.imageBase64List.length > 0) {
+    for (const img of input.imageBase64List) {
       parts.push({
         inlineData: {
           data: img.data,
@@ -462,180 +157,17 @@ Return strictly valid JSON matching the schema. All monetary numbers must be den
     }
   }
 
-  const modelsToTry =
-    engineMode === "forensic" || engineMode === "consensus"
-      ? ["gemini-2.5-pro", "gemini-2.5-flash"]
-      : ["gemini-2.5-flash", "gemini-2.5-pro"];
-
-  let rawText = "";
-  let lastError: any = null;
-
-  for (const modelName of modelsToTry) {
-    try {
-      rawText = await runGeminiAttempt(genAI, modelName, parts, 32000);
-      if (rawText) break;
-    } catch (err: any) {
-      lastError = err;
-    }
-  }
-
-  if (!rawText) {
-    throw new Error(
-      lastError?.message ||
-        "Google Gemini servers are temporarily busy. Please tap Run AI Audit again."
-    );
-  }
-
-  const parsed = JSON.parse(rawText);
-
-  const fmvLocal = parsed.fairMarketValueLocal
-    ? Number(parsed.fairMarketValueLocal)
-    : undefined;
-  const rrpLocal = parsed.rrpLocal ? Number(parsed.rrpLocal) : undefined;
-  const lowLocal = parsed.secondhandLowLocal
-    ? Number(parsed.secondhandLowLocal)
-    : undefined;
-  const highLocal = parsed.secondhandHighLocal
-    ? Number(parsed.secondhandHighLocal)
-    : undefined;
-  const offerLocal = parsed.negotiationOfferLocal
-    ? Number(parsed.negotiationOfferLocal)
-    : undefined;
-  const profitLocal = parsed.resaleProfitEstimateLocal
-    ? Number(parsed.resaleProfitEstimateLocal)
-    : undefined;
-
-  const soldComps: SoldCompItem[] = Array.isArray(parsed.recentSoldComps)
-    ? parsed.recentSoldComps.map((c: any) => {
-        const localVal = Number(c.soldPriceLocal ?? c.soldPriceGBP ?? 0);
-        return {
-          title: String(c.title || ""),
-          condition: String(c.condition || "Pre-owned"),
-          soldPriceLocal: localVal,
-          soldPriceGBP: convertToGBP(localVal, currencyCfg.code),
-          dateLabel: String(c.dateLabel || "Recently sold"),
-        };
-      })
-    : [];
-
-  return {
-    caseId: generateCaseId(),
-    identifiedItemName: parsed.identifiedItemName || itemHint || "Inspected Item",
-    verdict: parsed.verdict || "INCONCLUSIVE",
-    confidenceScore: Number(parsed.confidenceScore ?? 75),
-    authenticityScore: Number(parsed.authenticityScore ?? 500),
-    summary: parsed.summary || "Forensic inspection completed.",
-    currency: currencyCfg.code,
-    currencyCode: currencyCfg.code,
-    marketplaceLabel: marketplaceLabel || `eBay ${currencyCfg.regionName}`,
-    askingPriceLocal: effectiveLocalPrice,
-    fairMarketValueLocal: fmvLocal,
-    rrpLocal,
-    secondhandLowLocal: lowLocal,
-    secondhandHighLocal: highLocal,
-    negotiationOfferLocal: offerLocal,
-    resaleProfitEstimateLocal: profitLocal,
-    fairMarketValueGBP:
-      typeof fmvLocal === "number"
-        ? convertToGBP(fmvLocal, currencyCfg.code)
-        : undefined,
-    rrpGBP:
-      typeof rrpLocal === "number"
-        ? convertToGBP(rrpLocal, currencyCfg.code)
-        : undefined,
-    secondhandLowGBP:
-      typeof lowLocal === "number"
-        ? convertToGBP(lowLocal, currencyCfg.code)
-        : undefined,
-    secondhandHighGBP:
-      typeof highLocal === "number"
-        ? convertToGBP(highLocal, currencyCfg.code)
-        : undefined,
-    negotiationOfferGBP:
-      typeof offerLocal === "number"
-        ? convertToGBP(offerLocal, currencyCfg.code)
-        : undefined,
-    resaleProfitEstimateGBP:
-      typeof profitLocal === "number"
-        ? convertToGBP(profitLocal, currencyCfg.code)
-        : undefined,
-    valueForMoneyScore: parsed.valueForMoneyScore
-      ? Number(parsed.valueForMoneyScore)
-      : undefined,
-    sixMonthTrend: Array.isArray(parsed.sixMonthTrend)
-      ? parsed.sixMonthTrend.map(Number)
-      : undefined,
-    recentSoldComps: soldComps,
-    priceAnomalyWarning: parsed.priceAnomalyWarning?.trim() || undefined,
-    stockPhotoStatus: parsed.stockPhotoStatus?.trim() || undefined,
-    sellerRiskNote: parsed.sellerRiskNote?.trim() || undefined,
-    negotiationMessage: parsed.negotiationMessage?.trim() || undefined,
-    passedChecks: Array.isArray(parsed.passedChecks) ? parsed.passedChecks : [],
-    redFlags: Array.isArray(parsed.redFlags) ? parsed.redFlags : [],
-    componentBreakdown: Array.isArray(parsed.componentBreakdown)
-      ? parsed.componentBreakdown
-      : [],
-    sellerQuestions: Array.isArray(parsed.sellerQuestions)
-      ? parsed.sellerQuestions
-      : [],
-  };
+  const result = await model.generateContent(parts);
+  const rawText = result.response.text();
+  const parsed = JSON.parse(rawText) as ForensicResult;
+  return parsed;
 }
 
-export async function analyzeBatchItems(
-  items: BatchAuditCandidate[],
-  options?: {
-    currency?: CurrencyCode;
-    engineMode?: EngineMode;
-    onProgress?: (update: BatchProgressUpdate) => void;
-  }
-): Promise<ForensicResult[]> {
+export async function analyzeBatchItems(inputs: AuditInput[]): Promise<ForensicResult[]> {
   const results: ForensicResult[] = [];
-  const total = items.length;
-  const currency = options?.currency || "GBP";
-  const engineMode = options?.engineMode || "flash";
-
-  for (let idx = 0; idx < total; idx++) {
-    const item = items[idx];
-    options?.onProgress?.({
-      completed: idx,
-      currentIndex: idx,
-      total,
-      currentTitle: item.title,
-      completedReports: [...results],
-    });
-
-    const hintParts = [
-      item.title,
-      item.condition ? `Condition: ${item.condition}` : "",
-    ].filter(Boolean);
-
-    const localPrice =
-      typeof item.askingPriceLocal === "number"
-        ? item.askingPriceLocal
-        : typeof item.price === "number"
-        ? item.price
-        : undefined;
-
-    const res = await analyzeItemAuthenticity({
-      imageBase64: item.imageBase64 || null,
-      mimeType: item.mimeType || "image/jpeg",
-      itemHint: hintParts.join(" — "),
-      askingPriceLocal: localPrice,
-      currency: item.currency || currency,
-      marketplaceLabel: item.marketplaceLabel,
-      engineMode,
-    });
-
+  for (const item of inputs) {
+    const res = await analyzeItemAuthenticity(item);
     results.push(res);
-    options?.onProgress?.({
-      completed: idx + 1,
-      currentIndex: idx,
-      total,
-      currentTitle: item.title,
-      latestResult: res,
-      completedReports: [...results],
-    });
   }
-
   return results;
 }
