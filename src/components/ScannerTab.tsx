@@ -1,17 +1,21 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
   SlidersHorizontal,
-  Upload,
+  Camera,
+  Link as LinkIcon,
   ShieldCheck,
-  ExternalLink,
-  RefreshCw,
+  Loader2,
   X,
+  RefreshCw,
   CheckSquare,
   Square,
+  ExternalLink,
+  AlertTriangle,
   Sparkles,
+  Clock,
+  Upload,
   Gavel,
-  Link2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -21,7 +25,7 @@ import {
   analyzeItemAuthenticity,
   analyzeBatchItems,
   formatMoney,
-  convertToGBP,
+  getCurrencyConfig,
 } from '../lib/gemini';
 import ForensicReportCard from './ForensicReportCard';
 
@@ -37,7 +41,7 @@ export interface ScannerTabProps {
   ) => void;
 }
 
-interface EbaySearchItem {
+interface EbayListingItem {
   itemId: string;
   title: string;
   price?: { value: string; currency: string };
@@ -46,19 +50,24 @@ interface EbaySearchItem {
   condition?: string;
   seller?: { username: string; feedbackPercentage?: string; feedbackScore?: number };
   buyingOptions?: string[];
+  itemLocation?: { postalCode?: string; country?: string };
 }
 
-const GENERAL_CATEGORIES = [
-  { id: '', label: 'All Categories (Global)' },
-  { id: '293', label: 'Consumer Electronics' },
-  { id: '9355', label: 'Cell Phones & Smartphones' },
-  { id: '58058', label: 'Computers & Tablets' },
-  { id: '281', label: 'Jewelry & Watches' },
+type SubTab = 'search' | 'spotcheck' | 'sync';
+
+const RECENT_SEARCHES_KEY = 'spottherep_recent_searches_v1';
+
+const OPTIONAL_CATEGORIES = [
+  { id: '', label: 'All eBay Categories (Global)' },
   { id: '11450', label: 'Clothing, Shoes & Accessories' },
+  { id: '293', label: 'Consumer Electronics' },
+  { id: '281', label: 'Jewelry & Watches' },
   { id: '1', label: 'Collectibles & Trading Cards' },
-  { id: '6000', label: 'Auto Parts & Accessories' },
-  { id: '26395', label: 'Health & Beauty' },
-  { id: '619', label: 'Musical Instruments' },
+  { id: '625', label: 'Cameras & Photo' },
+  { id: '619', label: 'Musical Instruments & Gear' },
+  { id: '888', label: 'Sporting Goods' },
+  { id: '220', label: 'Toys & Hobbies' },
+  { id: '6000', label: 'eBay Motors & Parts' },
 ];
 
 export default function ScannerTab({
@@ -69,223 +78,323 @@ export default function ScannerTab({
   onOpenLinkEbay,
   onSaveReportToVault,
 }: ScannerTabProps) {
-  const [subMode, setSubMode] = useState<'search' | 'manual' | 'account'>('search');
-  const [engineMode, setEngineMode] = useState<EngineMode>('fast');
+  const [subTab, setSubTab] = useState<SubTab>('search');
+  const [engineMode, setEngineMode] = useState<EngineMode>('flash');
 
-  // eBay Live Search State
+  // General eBay Search State
   const [query, setQuery] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [listings, setListings] = useState<EbayListingItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  // Slide-over Filter Drawer State
+  const [filterOpen, setFilterOpen] = useState(false);
   const [categoryId, setCategoryId] = useState('');
-  const [buyingOption, setBuyingOption] = useState('');
-  const [conditionFilter, setConditionFilter] = useState('');
+  const [buyingFormat, setBuyingFormat] = useState<'ALL' | 'FIXED_PRICE' | 'AUCTION'>('ALL');
+  const [conditionFilter, setConditionFilter] = useState<'ALL' | 'NEW' | 'USED'>('ALL');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [postalCode, setPostalCode] = useState('');
-  const [sortOrder, setSortOrder] = useState('bestMatch');
-  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+  const [sortBy, setSortBy] = useState<'bestMatch' | 'price' | '-price' | 'newlyListed'>('bestMatch');
 
-  const [searchResults, setSearchResults] = useState<EbaySearchItem[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Multi-select Batch Audit State
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [auditingItemId, setAuditingItemId] = useState<string | null>(null);
+  const [batchAuditing, setBatchAuditing] = useState(false);
 
-  // Manual URL / Photo Audit State
-  const [manualTitle, setManualTitle] = useState('');
-  const [manualUrl, setManualUrl] = useState('');
-  const [manualPrice, setManualPrice] = useState('');
-  const [manualNotes, setManualNotes] = useState('');
-  const [uploadedImages, setUploadedImages] = useState<{ data: string; mimeType: string; preview: string }[]>([]);
+  // SpotCheck (Photo & URL Audit) State — Zero manual item name needed
+  const [spotUrl, setSpotUrl] = useState('');
+  const [spotPrice, setSpotPrice] = useState('');
+  const [spotNotes, setSpotNotes] = useState('');
+  const [spotFiles, setSpotFiles] = useState<File[]>([]);
+  const [spotPreviews, setSpotPreviews] = useState<string[]>([]);
+  const [spotRunning, setSpotRunning] = useState(false);
+  const [spotError, setSpotError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Account Sync State
+  // 2-Way eBay Account Sync State
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [syncedItems, setSyncedItems] = useState<any[]>([]);
-  const [syncingAccount, setSyncingAccount] = useState(false);
-  const [bidAmount, setBidAmount] = useState<Record<string, string>>({});
-  const [bidMessage, setBidMessage] = useState<string | null>(null);
+  const [bidAmounts, setBidAmounts] = useState<Record<string, string>>({});
+  const [biddingItemId, setBiddingItemId] = useState<string | null>(null);
 
-  // Forensic Output State
-  const [auditing, setAuditing] = useState(false);
-  const [activeReport, setActiveReport] = useState<ForensicResult | null>(null);
-  const [batchReports, setBatchReports] = useState<ForensicResult[]>([]);
-  const [auditError, setAuditError] = useState<string | null>(null);
+  // Active Forensic Report(s)
+  const [activeReports, setActiveReports] = useState<ForensicResult[]>([]);
+  const [activeReportMeta, setActiveReportMeta] = useState<{
+    title?: string;
+    url?: string;
+    image?: string;
+  } | null>(null);
 
-  const handleSearchEbay = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!query.trim()) return;
+  // Load recent searches on mount
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(RECENT_SEARCHES_KEY);
+      if (stored) setRecentSearches(JSON.parse(stored));
+    } catch {
+      setRecentSearches([]);
+    }
+  }, []);
 
+  const saveRecentSearch = (term: string) => {
+    const clean = term.trim();
+    if (!clean) return;
+    const updated = [clean, ...recentSearches.filter((q) => q.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+    setRecentSearches(updated);
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated));
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    localStorage.removeItem(RECENT_SEARCHES_KEY);
+  };
+
+  // Execute Live eBay Search
+  const handleSearch = async (overrideQuery?: string) => {
+    const activeQuery = (overrideQuery ?? query).trim();
+    if (!activeQuery) return;
+
+    setQuery(activeQuery);
+    saveRecentSearch(activeQuery);
     setSearching(true);
     setSearchError(null);
-    setSelectedIds([]);
+    setSelectedIds({});
 
     try {
       const { data, error } = await supabase.functions.invoke('search-ebay', {
         body: {
-          q: query.trim(),
+          q: activeQuery,
+          marketplace: ebayMarketplace || 'EBAY_US',
           category_ids: categoryId || undefined,
-          buyingOptions: buyingOption || undefined,
-          conditions: conditionFilter || undefined,
-          minPrice: minPrice || undefined,
-          maxPrice: maxPrice || undefined,
-          deliveryPostalCode: postalCode || undefined,
-          sort: sortOrder,
-          marketplace: ebayMarketplace,
+          buyingOptions: buyingFormat !== 'ALL' ? buyingFormat : undefined,
+          conditions: conditionFilter !== 'ALL' ? conditionFilter : undefined,
+          minPrice: minPrice ? Number(minPrice) : undefined,
+          maxPrice: maxPrice ? Number(maxPrice) : undefined,
+          deliveryPostalCode: postalCode.trim() || undefined,
+          sort: sortBy !== 'bestMatch' ? sortBy : undefined,
+          limit: 24,
         },
       });
 
-      if (error) throw error;
-      setSearchResults(data?.itemSummaries || data?.items || []);
+      if (error) {
+        throw new Error(
+          error.message ||
+            'Could not reach the search-ebay Edge Function. Confirm search-ebay is deployed in Supabase Edge Functions.'
+        );
+      }
+      if (data?.error) throw new Error(data.error);
+
+      setListings(data?.itemSummaries || []);
     } catch (err: any) {
-      setSearchError(err?.message || 'Unable to query eBay listings. Verify search-ebay Edge Function.');
+      setSearchError(
+        err?.message ||
+          'Failed to reach the search-ebay Edge Function. Verify it is deployed in Supabase Dashboard -> Edge Functions.'
+      );
+      setListings([]);
     } finally {
       setSearching(false);
     }
   };
 
-  const toggleSelectItem = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const handleAuditSingleEbayItem = async (item: EbaySearchItem) => {
-    setAuditing(true);
-    setAuditError(null);
-    setBatchReports([]);
+  // Single eBay Listing Forensic Audit
+  const handleAuditListing = async (item: EbayListingItem) => {
+    setAuditingItemId(item.itemId);
+    setSearchError(null);
 
     try {
-      const rawVal = parseFloat(item.price?.value || '0');
-      const report = await analyzeItemAuthenticity({
+      const result = await analyzeItemAuthenticity({
         title: item.title,
-        priceGBP: rawVal > 0 ? convertToGBP(rawVal, currency) : undefined,
-        sellerName: item.seller?.username,
-        sellerFeedbackPercent: item.seller?.feedbackPercentage,
-        sellerFeedbackScore: item.seller?.feedbackScore,
         listingUrl: item.itemWebUrl,
+        imageUrls: item.image?.imageUrl ? [item.image.imageUrl] : [],
+        askingPrice: item.price ? Number(item.price.value) : undefined,
+        currencyCode: (item.price?.currency as CurrencyCode) || currency,
+        sellerInfo: item.seller
+          ? `${item.seller.username} (${item.seller.feedbackPercentage || 'N/A'}% positive, ${
+              item.seller.feedbackScore ?? 0
+            } feedback)`
+          : undefined,
         condition: item.condition,
-        mode: engineMode,
+        engine: engineMode,
       });
-      setActiveReport(report);
+
+      setActiveReports([result]);
+      setActiveReportMeta({
+        title: item.title,
+        url: item.itemWebUrl,
+        image: item.image?.imageUrl,
+      });
     } catch (err: any) {
-      setAuditError(err?.message || 'Forensic audit failed.');
+      setSearchError(err?.message || 'AI audit failed. Please try again.');
     } finally {
-      setAuditing(false);
+      setAuditingItemId(null);
     }
   };
 
-  const handleBatchAuditSelected = async () => {
-    const chosen = searchResults.filter((i) => selectedIds.includes(i.itemId));
+  // Batch Multi-Select Audit
+  const handleBatchAudit = async () => {
+    const chosen = listings.filter((item) => selectedIds[item.itemId]);
     if (chosen.length === 0) return;
 
-    setAuditing(true);
-    setAuditError(null);
+    setBatchAuditing(true);
+    setSearchError(null);
 
     try {
-      const reports = await analyzeBatchItems(
+      const results = await analyzeBatchItems(
         chosen.map((item) => ({
           title: item.title,
-          priceGBP: item.price?.value ? convertToGBP(parseFloat(item.price.value), currency) : undefined,
-          sellerName: item.seller?.username,
-          sellerFeedbackPercent: item.seller?.feedbackPercentage,
           listingUrl: item.itemWebUrl,
+          imageUrls: item.image?.imageUrl ? [item.image.imageUrl] : [],
+          askingPrice: item.price ? Number(item.price.value) : undefined,
+          currencyCode: (item.price?.currency as CurrencyCode) || currency,
           condition: item.condition,
-          mode: engineMode,
-        }))
+        })),
+        engineMode
       );
-      setBatchReports(reports);
-      setActiveReport(reports[0] || null);
+
+      setActiveReports(results);
+      setActiveReportMeta({
+        title: `Batch Audit (${results.length} items)`,
+      });
     } catch (err: any) {
-      setAuditError(err?.message || 'Batch forensic audit failed.');
+      setSearchError(err?.message || 'Batch audit failed.');
     } finally {
-      setAuditing(false);
+      setBatchAuditing(false);
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    files.forEach((file) => {
+  // SpotCheck File Upload Handlers
+  const handleFilesSelected = (filesList: FileList | null) => {
+    if (!filesList) return;
+    const incoming = Array.from(filesList).slice(0, 12);
+    setSpotFiles((prev) => [...prev, ...incoming].slice(0, 12));
+
+    incoming.forEach((file) => {
       const reader = new FileReader();
       reader.onload = () => {
-        const result = reader.result as string;
-        const base64 = result.split(',')[1];
-        setUploadedImages((prev) => [
-          ...prev,
-          { data: base64, mimeType: file.type, preview: result },
-        ]);
+        if (typeof reader.result === 'string') {
+          setSpotPreviews((prev) => [...prev, reader.result as string].slice(0, 12));
+        }
       };
       reader.readAsDataURL(file);
     });
   };
 
-  const handleRunManualAudit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualTitle.trim() && uploadedImages.length === 0) return;
+  const removeSpotPhoto = (idx: number) => {
+    setSpotFiles((prev) => prev.filter((_, i) => i !== idx));
+    setSpotPreviews((prev) => prev.filter((_, i) => i !== idx));
+  };
 
-    setAuditing(true);
-    setAuditError(null);
-    setBatchReports([]);
+  // Run SpotCheck (Zero Manual Item Name Required)
+  const handleRunSpotCheck = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!spotUrl.trim() && spotPreviews.length === 0) {
+      setSpotError('Upload at least one photo or paste a listing URL to start a SpotCheck.');
+      return;
+    }
+
+    setSpotRunning(true);
+    setSpotError(null);
 
     try {
-      const parsedPrice = parseFloat(manualPrice);
-      const report = await analyzeItemAuthenticity({
-        title: manualTitle.trim() || 'Uploaded Item Photo Inspection',
-        listingUrl: manualUrl.trim() || undefined,
-        priceGBP: !isNaN(parsedPrice) ? convertToGBP(parsedPrice, currency) : undefined,
-        description: manualNotes.trim() || undefined,
-        imageBase64List: uploadedImages.map(({ data, mimeType }) => ({ data, mimeType })),
-        mode: engineMode,
+      const result = await analyzeItemAuthenticity({
+        listingUrl: spotUrl.trim() || undefined,
+        base64Images: spotPreviews,
+        askingPrice: spotPrice ? Number(spotPrice) : undefined,
+        currencyCode: currency,
+        additionalContext: spotNotes.trim() || undefined,
+        engine: engineMode,
       });
-      setActiveReport(report);
+
+      setActiveReports([result]);
+      setActiveReportMeta({
+        title: result.identifiedItem || 'SpotCheck Audit',
+        url: spotUrl.trim() || undefined,
+        image: spotPreviews[0],
+      });
     } catch (err: any) {
-      setAuditError(err?.message || 'Forensic audit failed.');
+      setSpotError(err?.message || 'SpotCheck failed. Verify your Gemini API key and try again.');
     } finally {
-      setAuditing(false);
+      setSpotRunning(false);
     }
   };
 
-  const handleSyncEbayAccount = async () => {
-    setSyncingAccount(true);
-    setBidMessage(null);
+  // 2-Way eBay Account Sync
+  const handleSyncAccount = async () => {
+    if (!ebayConnected) {
+      onOpenLinkEbay?.();
+      return;
+    }
+
+    setSyncLoading(true);
+    setSyncError(null);
+
     try {
       const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
         body: { action: 'sync_all' },
       });
+
       if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+
       setSyncedItems(data?.items || []);
     } catch (err: any) {
-      setSearchError(err?.message || 'Account sync failed.');
+      setSyncError(err?.message || 'Could not sync eBay account items.');
     } finally {
-      setSyncingAccount(false);
+      setSyncLoading(false);
     }
   };
 
   const handlePlaceProxyBid = async (itemId: string) => {
-    const amount = parseFloat(bidAmount[itemId] || '0');
+    const amount = Number(bidAmounts[itemId]);
     if (!amount || amount <= 0) return;
+
+    setBiddingItemId(itemId);
+    setSyncError(null);
 
     try {
       const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
         body: {
           action: 'place_bid',
           item_id: itemId,
-          max_bid: amount,
+          max_bid_amount: amount,
           currency,
         },
       });
+
       if (error) throw error;
-      setBidMessage(data?.message || `Proxy bid of ${amount} ${currency} submitted.`);
+      if (data?.error) throw new Error(data.error);
+
+      alert(`Proxy bid of ${getCurrencyConfig(currency).symbol}${amount} submitted.`);
     } catch (err: any) {
-      setBidMessage(err?.message || 'Unable to place proxy bid.');
+      setSyncError(err?.message || 'Failed to submit proxy bid.');
+    } finally {
+      setBiddingItemId(null);
     }
   };
 
+  const selectedCount = Object.values(selectedIds).filter(Boolean).length;
+  const activeFilterCount = [
+    categoryId !== '',
+    buyingFormat !== 'ALL',
+    conditionFilter !== 'ALL',
+    minPrice !== '',
+    maxPrice !== '',
+    postalCode !== '',
+    sortBy !== 'bestMatch',
+  ].filter(Boolean).length;
+
   return (
     <div className="space-y-6">
-      {/* Mode Switcher & AI Depth Selector */}
-      <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Top Mode Switcher & AI Engine Bar */}
+      <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setSubMode('search')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
-              subMode === 'search'
+            onClick={() => setSubTab('search')}
+            className={`px-4 py-2.5 rounded-xl text-sm font-extrabold transition-colors ${
+              subTab === 'search'
                 ? 'bg-[#1d4ed8] text-[#ffffff]'
                 : 'bg-[#f1f5f9] text-[#090d16] hover:bg-[#e2e8f0]'
             }`}
@@ -294,20 +403,21 @@ export default function ScannerTab({
           </button>
           <button
             type="button"
-            onClick={() => setSubMode('manual')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
-              subMode === 'manual'
+            onClick={() => setSubTab('spotcheck')}
+            className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-extrabold transition-colors ${
+              subTab === 'spotcheck'
                 ? 'bg-[#1d4ed8] text-[#ffffff]'
                 : 'bg-[#f1f5f9] text-[#090d16] hover:bg-[#e2e8f0]'
             }`}
           >
-            Photo &amp; URL Audit
+            <Camera className="w-4 h-4" />
+            SpotCheck
           </button>
           <button
             type="button"
-            onClick={() => setSubMode('account')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
-              subMode === 'account'
+            onClick={() => setSubTab('sync')}
+            className={`px-4 py-2.5 rounded-xl text-sm font-extrabold transition-colors ${
+              subTab === 'sync'
                 ? 'bg-[#1d4ed8] text-[#ffffff]'
                 : 'bg-[#f1f5f9] text-[#090d16] hover:bg-[#e2e8f0]'
             }`}
@@ -316,168 +426,274 @@ export default function ScannerTab({
           </button>
         </div>
 
-        {/* Gemini 2.5 Flash vs Pro Selector */}
         <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[#1d4ed8]" />
-          <span className="text-xs font-extrabold uppercase text-[#334155]">AI Engine:</span>
+          <Sparkles className="w-4 h-4 text-[#1d4ed8] shrink-0" />
+          <label htmlFor="ai-engine-select" className="text-xs font-extrabold uppercase text-[#334155]">
+            AI Engine:
+          </label>
           <select
-            aria-label="Select Gemini AI Engine"
+            id="ai-engine-select"
             value={engineMode}
             onChange={(e) => setEngineMode(e.target.value as EngineMode)}
-            className="px-3 py-1.5 rounded-lg border-2 border-[#cbd5e1] text-xs font-bold text-[#090d16] bg-[#ffffff]"
+            className="px-3 py-2 rounded-xl border-2 border-[#cbd5e1] bg-[#ffffff] text-xs sm:text-sm font-bold text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
           >
-            <option value="fast">Gemini 2.5 Flash (Rapid)</option>
-            <option value="deep">Gemini 2.5 Pro (Deep Forensics)</option>
+            <option value="flash">Gemini 2.5 Flash (Rapid)</option>
+            <option value="pro">Gemini 2.5 Pro (Deep Forensics)</option>
           </select>
         </div>
       </div>
 
-      {/* SUB-MODE 1: SEARCH EBAY LIVE */}
-      {subMode === 'search' && (
-        <div className="space-y-4">
-          <form
-            onSubmit={handleSearchEbay}
-            className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-4 flex flex-col md:flex-row gap-3"
-          >
-            <select
-              aria-label="Category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#f8fafc]"
-            >
-              {GENERAL_CATEGORIES.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.label}
-                </option>
-              ))}
-            </select>
-
-            <div className="flex-1 relative">
-              <Search className="w-4 h-4 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search any item across eBay (cameras, cards, watches, electronics, parts...)"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setFilterDrawerOpen(true)}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-[#090d16] text-sm font-bold text-[#090d16] hover:bg-[#f1f5f9]"
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-              Filters
-            </button>
-
-            <button
-              type="submit"
-              disabled={searching}
-              className="px-6 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-bold hover:bg-[#1e40af] disabled:opacity-60"
-            >
-              {searching ? 'Searching...' : 'Search'}
-            </button>
-          </form>
-
-          {selectedIds.length > 0 && (
-            <div className="bg-[#eff6ff] border-2 border-[#1d4ed8] rounded-xl p-3 flex items-center justify-between">
-              <span className="text-sm font-extrabold text-[#1d4ed8]">
-                {selectedIds.length} listing(s) selected for batch forensic comparison
-              </span>
+      {/* Active Forensic Report Output */}
+      {activeReports.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#ffffff] border-2 border-[#090d16] rounded-xl px-4 py-3">
+            <span className="text-sm font-extrabold text-[#090d16]">
+              Forensic Dossier Ready ({activeReports.length}{' '}
+              {activeReports.length === 1 ? 'Item' : 'Items'})
+            </span>
+            <div className="flex items-center gap-2">
+              {onSaveReportToVault && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveReportToVault(activeReports[0], activeReportMeta || undefined);
+                    alert('Saved to My Vault.');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
+                >
+                  Save to Vault
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleBatchAuditSelected}
-                disabled={auditing}
-                className="px-4 py-2 rounded-lg bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
+                onClick={() => setActiveReports([])}
+                className="px-3 py-1.5 rounded-lg border-2 border-[#cbd5e1] text-xs font-bold text-[#090d16] hover:border-[#090d16]"
               >
-                {auditing ? 'Auditing Batch...' : 'Run Batch Audit'}
+                Close Report
               </button>
             </div>
-          )}
+          </div>
+
+          <ForensicReportCard
+            report={activeReports[0]}
+            batchReports={activeReports.length > 1 ? activeReports : undefined}
+            currency={currency}
+          />
+        </div>
+      )}
+
+      {/* SUB-TAB 1: 100% GENERAL EBAY LIVE SEARCH */}
+      {subTab === 'search' && (
+        <div className="space-y-5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSearch();
+            }}
+            className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-5 h-5 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search anything on eBay (watches, cameras, cards, sneakers, handbags, tech...)"
+                  className="w-full pl-11 pr-4 py-3 rounded-xl border-2 border-[#cbd5e1] text-sm sm:text-base font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                />
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFilterOpen(true)}
+                  className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-[#090d16] bg-[#ffffff] text-[#090d16] text-sm font-extrabold hover:bg-[#f1f5f9]"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  Filters
+                  {activeFilterCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-xs rounded-full bg-[#1d4ed8] text-[#ffffff]">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={searching || !query.trim()}
+                  className="flex-1 sm:flex-initial px-6 py-3 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-extrabold hover:bg-[#1e40af] disabled:opacity-60"
+                >
+                  {searching ? 'Searching...' : 'Search'}
+                </button>
+              </div>
+            </div>
+
+            {/* Automatic Recent Search Chips */}
+            {recentSearches.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#475569] mr-1">
+                  <Clock className="w-3.5 h-3.5" />
+                  Recent:
+                </span>
+                {recentSearches.map((term) => (
+                  <button
+                    key={term}
+                    type="button"
+                    onClick={() => handleSearch(term)}
+                    className="px-2.5 py-1 rounded-full bg-[#f1f5f9] border border-[#cbd5e1] text-xs font-bold text-[#090d16] hover:border-[#1d4ed8] hover:text-[#1d4ed8]"
+                  >
+                    {term}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={clearRecentSearches}
+                  className="text-xs font-bold text-[#64748b] hover:text-[#991b1b] ml-1"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+          </form>
 
           {searchError && (
-            <div className="p-4 rounded-xl bg-[#fef2f2] border border-[#dc2626] text-sm font-bold text-[#991b1b]">
-              {searchError}
+            <div className="p-4 rounded-2xl bg-[#fef2f2] border-2 border-[#dc2626] text-[#991b1b] text-sm font-bold flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+              <div>
+                <p>{searchError}</p>
+                <p className="text-xs font-semibold mt-1 text-[#7f1d1d]">
+                  Tip: Make sure your Edge Function named <code className="underline">search-ebay</code> is deployed in Supabase Dashboard -&gt; Edge Functions with <code className="underline">EBAY_CLIENT_ID</code> and <code className="underline">EBAY_CLIENT_SECRET</code> set.
+                </p>
+              </div>
             </div>
           )}
 
-          {searchResults.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {searchResults.map((item) => {
-                const isSelected = selectedIds.includes(item.itemId);
+          {/* Batch Audit Toolbar */}
+          {selectedCount > 0 && (
+            <div className="bg-[#090d16] text-[#ffffff] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm font-extrabold">
+                {selectedCount} listing{selectedCount > 1 ? 's' : ''} selected for batch comparison
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds({})}
+                  className="px-3 py-1.5 rounded-lg bg-[#1e293b] text-xs font-bold hover:bg-[#334155]"
+                >
+                  Clear Selection
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBatchAudit}
+                  disabled={batchAuditing}
+                  className="px-4 py-2 rounded-lg bg-[#1d4ed8] text-[#ffffff] text-xs font-extrabold hover:bg-[#2563eb] disabled:opacity-60"
+                >
+                  {batchAuditing ? 'Auditing Batch...' : `SpotCheck ${selectedCount} Selected`}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Search Results Grid */}
+          {listings.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {listings.map((item) => {
+                const isSelected = Boolean(selectedIds[item.itemId]);
+                const isAuditing = auditingItemId === item.itemId;
+
                 return (
                   <div
                     key={item.itemId}
-                    className={`bg-[#ffffff] border-2 rounded-2xl p-4 flex flex-col justify-between gap-3 transition-colors ${
+                    className={`bg-[#ffffff] border-2 rounded-2xl overflow-hidden flex flex-col justify-between transition-colors ${
                       isSelected ? 'border-[#1d4ed8]' : 'border-[#cbd5e1]'
                     }`}
                   >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="relative h-52 bg-[#f8fafc] border-b border-[#e2e8f0]">
+                        {item.image?.imageUrl ? (
+                          <img
+                            src={item.image.imageUrl}
+                            alt={item.title}
+                            className="w-full h-full object-contain p-2"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-xs font-bold text-[#64748b]">
+                            No Image
+                          </div>
+                        )}
+
                         <button
                           type="button"
-                          onClick={() => toggleSelectItem(item.itemId)}
-                          className="flex items-center gap-1.5 text-xs font-bold text-[#334155] hover:text-[#090d16]"
+                          onClick={() =>
+                            setSelectedIds((prev) => ({
+                              ...prev,
+                              [item.itemId]: !prev[item.itemId],
+                            }))
+                          }
+                          aria-label="Select listing for batch audit"
+                          className="absolute top-2.5 left-2.5 p-1.5 rounded-lg bg-[#ffffff]/95 border border-[#090d16] text-[#090d16] shadow-xs"
                         >
                           {isSelected ? (
                             <CheckSquare className="w-4 h-4 text-[#1d4ed8]" />
                           ) : (
                             <Square className="w-4 h-4" />
                           )}
-                          Batch Select
                         </button>
+
                         {item.condition && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#f1f5f9] text-[#334155]">
+                          <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded bg-[#090d16]/85 text-[#ffffff] text-[11px] font-bold">
                             {item.condition}
                           </span>
                         )}
                       </div>
 
-                      {item.image?.imageUrl && (
-                        <img
-                          src={item.image.imageUrl}
-                          alt={item.title}
-                          className="w-full h-44 object-contain bg-[#f8fafc] rounded-xl border border-[#e2e8f0]"
-                        />
-                      )}
+                      <div className="p-4 space-y-2">
+                        <h3 className="text-sm font-extrabold text-[#090d16] line-clamp-2">
+                          {item.title}
+                        </h3>
 
-                      <h3 className="text-sm font-extrabold text-[#090d16] line-clamp-2">
-                        {item.title}
-                      </h3>
+                        {item.price && (
+                          <p className="text-lg font-extrabold text-[#1d4ed8]">
+                            {item.price.currency} {item.price.value}
+                          </p>
+                        )}
 
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-base font-black text-[#090d16]">
-                          {item.price
-                            ? `${item.price.currency} ${item.price.value}`
-                            : 'See Listing'}
-                        </span>
-                        {item.seller?.username && (
-                          <span className="text-[#475569] font-semibold">
-                            {item.seller.username} ({item.seller.feedbackPercentage || 'N/A'}%)
-                          </span>
+                        {item.seller && (
+                          <p className="text-xs font-semibold text-[#475569]">
+                            Seller: {item.seller.username} ({item.seller.feedbackPercentage || '100'}%)
+                          </p>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-2 border-t border-[#e2e8f0]">
+                    <div className="p-4 pt-0 flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleAuditSingleEbayItem(item)}
-                        disabled={auditing}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
+                        onClick={() => handleAuditListing(item)}
+                        disabled={isAuditing}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-xs font-extrabold hover:bg-[#1e40af] disabled:opacity-60"
                       >
-                        <ShieldCheck className="w-4 h-4" />
-                        Audit Listing
+                        {isAuditing ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            Scanning...
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="w-4 h-4" />
+                            SpotCheck Item
+                          </>
+                        )}
                       </button>
+
                       {item.itemWebUrl && (
                         <a
                           href={item.itemWebUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          aria-label="Open on eBay"
-                          className="p-2 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] hover:border-[#090d16]"
+                          aria-label="View on eBay"
+                          className="p-2.5 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] hover:border-[#090d16]"
                         >
                           <ExternalLink className="w-4 h-4" />
                         </a>
@@ -491,247 +707,246 @@ export default function ScannerTab({
         </div>
       )}
 
-      {/* SUB-MODE 2: PHOTO & URL AUDIT */}
-      {subMode === 'manual' && (
+      {/* SUB-TAB 2: SPOTCHECK (ZERO MANUAL ITEM NAME INPUT) */}
+      {subTab === 'spotcheck' && (
         <form
-          onSubmit={handleRunManualAudit}
-          className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 space-y-4"
+          onSubmit={handleRunSpotCheck}
+          className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 space-y-5"
         >
-          <h2 className="text-lg font-extrabold text-[#090d16]">
-            Direct Photo &amp; Listing URL Forensic Audit
-          </h2>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-                Item Title / Model *
-              </label>
-              <input
-                type="text"
-                value={manualTitle}
-                onChange={(e) => setManualTitle(e.target.value)}
-                placeholder="e.g., Sony WH-1000XM5 or Rolex Submariner 126610LN"
-                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-                Asking Price ({currency})
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                value={manualPrice}
-                onChange={(e) => setManualPrice(e.target.value)}
-                placeholder="0.00"
-                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16]"
-              />
-            </div>
+          <div>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#1d4ed8]">
+              Instant Visual &amp; Listing Forensics
+            </span>
+            <h2 className="text-xl font-extrabold text-[#090d16] mt-0.5">
+              SpotCheck Any Item
+            </h2>
+            <p className="text-sm text-[#334155] mt-1">
+              Drop photos or paste a listing link. SpotTheRep automatically identifies the exact brand, model, era, and authenticity signals—no item name required.
+            </p>
           </div>
 
+          {/* Photo Dropzone */}
           <div>
-            <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-              Listing URL (Optional)
-            </label>
             <input
-              type="url"
-              value={manualUrl}
-              onChange={(e) => setManualUrl(e.target.value)}
-              placeholder="https://www.ebay.com/itm/..."
-              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16]"
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => handleFilesSelected(e.target.files)}
+              className="hidden"
             />
-          </div>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full border-2 border-dashed border-[#94a3b8] hover:border-[#1d4ed8] rounded-2xl p-8 text-center bg-[#f8fafc] transition-colors"
+            >
+              <Upload className="w-8 h-8 text-[#1d4ed8] mx-auto mb-2" />
+              <p className="text-sm font-extrabold text-[#090d16]">
+                Tap to Upload Item Photos (Up to 12)
+              </p>
+              <p className="text-xs text-[#475569] mt-1">
+                Include tags, serial numbers, stitching, engravings, packaging, or holograms
+              </p>
+            </button>
 
-          <div>
-            <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-              Upload Close-Up Photos (Labels, Serials, Packaging, Stitching, Circuitry)
-            </label>
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#94a3b8] rounded-xl p-6 cursor-pointer hover:border-[#1d4ed8] bg-[#f8fafc]">
-              <Upload className="w-6 h-6 text-[#1d4ed8] mb-1" />
-              <span className="text-xs font-bold text-[#090d16]">
-                Click to select images (PNG, JPG, WEBP)
-              </span>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleImageUpload}
-                className="hidden"
-              />
-            </label>
-            {uploadedImages.length > 0 && (
-              <div className="flex flex-wrap gap-2 mt-3">
-                {uploadedImages.map((img, i) => (
-                  <img
-                    key={i}
-                    src={img.preview}
-                    alt={`Upload ${i + 1}`}
-                    className="w-16 h-16 object-cover rounded-lg border-2 border-[#cbd5e1]"
-                  />
+            {spotPreviews.length > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 mt-3">
+                {spotPreviews.map((src, idx) => (
+                  <div
+                    key={idx}
+                    className="relative aspect-square rounded-xl border-2 border-[#cbd5e1] overflow-hidden bg-[#f1f5f9]"
+                  >
+                    <img src={src} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => removeSpotPhoto(idx)}
+                      aria-label="Remove photo"
+                      className="absolute top-1 right-1 p-1 rounded-full bg-[#090d16] text-[#ffffff]"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
           </div>
 
+          {/* Optional Listing URL & Asking Price */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                Listing URL (Optional)
+              </label>
+              <div className="relative">
+                <LinkIcon className="w-4 h-4 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="url"
+                  value={spotUrl}
+                  onChange={(e) => setSpotUrl(e.target.value)}
+                  placeholder="https://www.ebay.com/itm/..."
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                Asking Price ({getCurrencyConfig(currency).symbol}) (Optional)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                value={spotPrice}
+                onChange={(e) => setSpotPrice(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+              />
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-              Seller Claims or Description Notes
+              Seller Claims or Specific Concerns (Optional)
             </label>
-            <textarea
-              rows={3}
-              value={manualNotes}
-              onChange={(e) => setManualNotes(e.target.value)}
-              placeholder="Paste seller description, serial numbers, or specific areas you want inspected..."
-              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16]"
+            <input
+              type="text"
+              value={spotNotes}
+              onChange={(e) => setSpotNotes(e.target.value)}
+              placeholder="e.g., Seller says bought in Tokyo 2022, no receipt"
+              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
             />
           </div>
 
+          {spotError && (
+            <div className="p-3.5 rounded-xl bg-[#fef2f2] border border-[#dc2626] text-xs font-bold text-[#991b1b]">
+              {spotError}
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={auditing}
-            className="px-6 py-3 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-bold hover:bg-[#1e40af] disabled:opacity-60"
+            disabled={spotRunning}
+            className="w-full py-3.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-extrabold text-sm hover:bg-[#1e40af] disabled:opacity-60 flex items-center justify-center gap-2"
           >
-            {auditing ? 'Running Forensic Analysis...' : 'Run Forensic Authenticity Audit'}
+            {spotRunning ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Running Forensic SpotCheck...
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="w-5 h-5" />
+                Run SpotCheck
+              </>
+            )}
           </button>
         </form>
       )}
 
-      {/* SUB-MODE 3: MY EBAY 2-WAY SYNC */}
-      {subMode === 'account' && (
-        <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 space-y-4">
-          {!ebayConnected ? (
-            <div className="text-center py-8 space-y-3">
-              <Link2 className="w-10 h-10 text-[#1d4ed8] mx-auto" />
-              <h2 className="text-lg font-extrabold text-[#090d16]">
-                Connect Your eBay Account for 2-Way Sync
+      {/* SUB-TAB 3: 2-WAY EBAY ACCOUNT SYNC */}
+      {subTab === 'sync' && (
+        <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-[#090d16]">
+                2-Way eBay Account Sync
               </h2>
-              <p className="text-sm text-[#334155] max-w-md mx-auto">
-                Sync your Watchlist, Active Bids, Offers, and Recent Purchases to run 1-click audits and submit proxy bids directly.
+              <p className="text-sm text-[#334155] mt-1">
+                {ebayConnected
+                  ? `Connected as ${ebayUsername} (${ebayMarketplace}). Pull your Watchlist, Bids, and Offers to audit or place proxy bids.`
+                  : 'Link your eBay account to pull your active Watchlist, Bids, Offers, and Purchases.'}
               </p>
-              {onOpenLinkEbay && (
-                <button
-                  type="button"
-                  onClick={onOpenLinkEbay}
-                  className="px-5 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-bold hover:bg-[#1e40af]"
-                >
-                  Link eBay Account
-                </button>
-              )}
             </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-extrabold text-[#090d16]">
-                    Connected: {ebayUsername} ({ebayMarketplace})
-                  </h2>
-                  <p className="text-xs text-[#334155]">
-                    Pull your live Watchlist, Bids, and Purchases for instant authenticity checks.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleSyncEbayAccount}
-                  disabled={syncingAccount}
-                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
-                >
-                  <RefreshCw className={`w-4 h-4 ${syncingAccount ? 'animate-spin' : ''}`} />
-                  {syncingAccount ? 'Syncing...' : 'Sync Watchlist & Bids'}
-                </button>
-              </div>
 
-              {bidMessage && (
-                <div className="p-3 rounded-xl bg-[#eff6ff] border border-[#1d4ed8] text-xs font-bold text-[#1d4ed8]">
-                  {bidMessage}
-                </div>
-              )}
+            {ebayConnected ? (
+              <button
+                type="button"
+                onClick={handleSyncAccount}
+                disabled={syncLoading}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-extrabold hover:bg-[#1e40af] disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncLoading ? 'animate-spin' : ''}`} />
+                {syncLoading ? 'Syncing...' : 'Sync eBay Activity'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenLinkEbay}
+                className="px-4 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-extrabold hover:bg-[#1e40af]"
+              >
+                Link eBay Account
+              </button>
+            )}
+          </div>
 
-              {syncedItems.length > 0 && (
-                <div className="divide-y divide-[#e2e8f0] border border-[#cbd5e1] rounded-xl">
-                  {syncedItems.map((item: any) => (
-                    <div
-                      key={item.itemId}
-                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div>
-                        <span className="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded bg-[#f1f5f9] text-[#1d4ed8]">
-                          {item.source || 'Watchlist'}
-                        </span>
-                        <h3 className="text-sm font-extrabold text-[#090d16] mt-1">
-                          {item.title}
-                        </h3>
-                      </div>
+          {syncError && (
+            <div className="p-3.5 rounded-xl bg-[#fef2f2] border border-[#dc2626] text-xs font-bold text-[#991b1b]">
+              {syncError}
+            </div>
+          )}
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="number"
-                          placeholder={`Max Bid (${currency})`}
-                          value={bidAmount[item.itemId] || ''}
-                          onChange={(e) =>
-                            setBidAmount((prev) => ({ ...prev, [item.itemId]: e.target.value }))
-                          }
-                          className="w-32 px-2.5 py-1.5 rounded-lg border border-[#cbd5e1] text-xs font-bold"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handlePlaceProxyBid(item.itemId)}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg border-2 border-[#090d16] text-xs font-bold text-[#090d16] hover:bg-[#f1f5f9]"
-                        >
-                          <Gavel className="w-3.5 h-3.5" />
-                          Proxy Bid
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAuditSingleEbayItem(item)}
-                          className="px-3 py-1.5 rounded-lg bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
-                        >
-                          Audit
-                        </button>
-                      </div>
+          {syncedItems.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {syncedItems.map((item: any, idx: number) => {
+                const id = item.itemId || String(idx);
+                return (
+                  <div
+                    key={id}
+                    className="border-2 border-[#cbd5e1] rounded-xl p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <span className="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded bg-[#eff6ff] text-[#1d4ed8]">
+                        {item.source || 'Watchlist'}
+                      </span>
+                      <h3 className="text-sm font-extrabold text-[#090d16] mt-2 line-clamp-2">
+                        {item.title}
+                      </h3>
+                      {item.price && (
+                        <p className="text-sm font-bold text-[#334155] mt-1">
+                          Current: {formatMoney(Number(item.price.value || 0), currency)}
+                        </p>
+                      )}
                     </div>
-                  ))}
-                </div>
-              )}
+
+                    <div className="flex items-center gap-2 pt-2 border-t border-[#e2e8f0]">
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder={`Max bid (${getCurrencyConfig(currency).symbol})`}
+                        value={bidAmounts[id] || ''}
+                        onChange={(e) =>
+                          setBidAmounts((prev) => ({ ...prev, [id]: e.target.value }))
+                        }
+                        className="w-32 px-2.5 py-1.5 rounded-lg border-2 border-[#cbd5e1] text-xs font-bold text-[#090d16]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handlePlaceProxyBid(id)}
+                        disabled={biddingItemId === id}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#090d16] text-[#ffffff] text-xs font-bold hover:bg-[#1e293b]"
+                      >
+                        <Gavel className="w-3.5 h-3.5" />
+                        {biddingItemId === id ? 'Bidding...' : 'Proxy Bid'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
-      {/* AUDIT STATUS & REPORT OUTPUT */}
-      {auditError && (
-        <div className="p-4 rounded-xl bg-[#fef2f2] border border-[#dc2626] text-sm font-bold text-[#991b1b]">
-          {auditError}
-        </div>
-      )}
-
-      {activeReport && (
-        <ForensicReportCard
-          report={activeReport}
-          batchReports={batchReports.length > 1 ? batchReports : undefined}
-          currency={currency}
-          onSaveToVault={
-            onSaveReportToVault
-              ? (rep) =>
-                  onSaveReportToVault(rep, {
-                    title: rep.identifiedItem,
-                    url: manualUrl || undefined,
-                  })
-              : undefined
-          }
-        />
-      )}
-
-      {/* SLIDE-OVER EBAY FILTER DRAWER */}
-      {filterDrawerOpen && (
+      {/* SLIDE-OVER FILTER DRAWER */}
+      {filterOpen && (
         <div className="fixed inset-0 z-50 bg-[#090d16]/60 flex justify-end">
-          <div className="bg-[#ffffff] w-full max-w-sm h-full p-6 border-l-2 border-[#090d16] flex flex-col justify-between overflow-y-auto">
-            <div className="space-y-4">
+          <div className="bg-[#ffffff] w-full max-w-md h-full p-6 overflow-y-auto border-l-2 border-[#090d16] flex flex-col justify-between">
+            <div className="space-y-5">
               <div className="flex items-center justify-between border-b border-[#e2e8f0] pb-3">
-                <h3 className="text-lg font-extrabold text-[#090d16]">Search Filters</h3>
+                <h2 className="text-lg font-extrabold text-[#090d16]">Search Filters</h2>
                 <button
                   type="button"
-                  onClick={() => setFilterDrawerOpen(false)}
+                  onClick={() => setFilterOpen(false)}
                   className="p-1.5 rounded-lg hover:bg-[#f1f5f9]"
                 >
                   <X className="w-5 h-5" />
@@ -739,75 +954,100 @@ export default function ScannerTab({
               </div>
 
               <div>
-                <label className="block text-xs font-extrabold uppercase mb-1">Buying Format</label>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Category (Optional)
+                </label>
                 <select
-                  value={buyingOption}
-                  onChange={(e) => setBuyingOption(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#ffffff]"
                 >
-                  <option value="">All Formats</option>
-                  <option value="FIXED_PRICE">Buy It Now</option>
-                  <option value="AUCTION">Auction</option>
-                  <option value="BEST_OFFER">Best Offer</option>
+                  {OPTIONAL_CATEGORIES.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-extrabold uppercase mb-1">Condition</label>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Buying Format
+                </label>
                 <select
-                  value={conditionFilter}
-                  onChange={(e) => setConditionFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold"
+                  value={buyingFormat}
+                  onChange={(e) => setBuyingFormat(e.target.value as any)}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#ffffff]"
                 >
-                  <option value="">Any Condition</option>
-                  <option value="NEW">New</option>
-                  <option value="USED">Used / Pre-Owned</option>
-                  <option value="OPEN_BOX">Open Box</option>
+                  <option value="ALL">All Formats</option>
+                  <option value="FIXED_PRICE">Buy It Now</option>
+                  <option value="AUCTION">Auction</option>
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Condition
+                </label>
+                <select
+                  value={conditionFilter}
+                  onChange={(e) => setConditionFilter(e.target.value as any)}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#ffffff]"
+                >
+                  <option value="ALL">Any Condition</option>
+                  <option value="NEW">New</option>
+                  <option value="USED">Pre-Owned / Used</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-extrabold uppercase mb-1">Min Price</label>
+                  <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                    Min Price
+                  </label>
                   <input
                     type="number"
                     value={minPrice}
                     onChange={(e) => setMinPrice(e.target.value)}
                     placeholder="0"
-                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm"
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-extrabold uppercase mb-1">Max Price</label>
+                  <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                    Max Price
+                  </label>
                   <input
                     type="number"
                     value={maxPrice}
                     onChange={(e) => setMaxPrice(e.target.value)}
                     placeholder="Any"
-                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm"
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-extrabold uppercase mb-1">
-                  Delivery Postal Code (Optional)
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Delivery Postal / ZIP Code
                 </label>
                 <input
                   type="text"
                   value={postalCode}
                   onChange={(e) => setPostalCode(e.target.value)}
-                  placeholder="e.g., 10001 or SW1A 1AA"
-                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm"
+                  placeholder="e.g., 10001 or W4 1AA"
+                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-extrabold uppercase mb-1">Sort By</label>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Sort Order
+                </label>
                 <select
-                  value={sortOrder}
-                  onChange={(e) => setSortOrder(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#ffffff]"
                 >
                   <option value="bestMatch">Best Match</option>
                   <option value="price">Price: Lowest First</option>
@@ -817,16 +1057,33 @@ export default function ScannerTab({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setFilterDrawerOpen(false);
-                handleSearchEbay();
-              }}
-              className="w-full py-3 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-bold text-sm hover:bg-[#1e40af] mt-6"
-            >
-              Apply Filters &amp; Search
-            </button>
+            <div className="pt-4 border-t border-[#e2e8f0] flex items-center gap-2 mt-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setCategoryId('');
+                  setBuyingFormat('ALL');
+                  setConditionFilter('ALL');
+                  setMinPrice('');
+                  setMaxPrice('');
+                  setPostalCode('');
+                  setSortBy('bestMatch');
+                }}
+                className="flex-1 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16]"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterOpen(false);
+                  if (query.trim()) handleSearch();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-extrabold"
+              >
+                Apply Filters
+              </button>
+            </div>
           </div>
         </div>
       )}
