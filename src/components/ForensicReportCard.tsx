@@ -191,6 +191,7 @@ export default function ForensicReportCard({
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 2000);
   };
+
   const handleExportTxt = () => {
     const lines = [
       '====================================================',
@@ -432,3 +433,70 @@ export default function ForensicReportCard({
               )}
             </div>
 
+            <div className="border-2 border-[#fecaca] bg-[#fef2f2]/60 rounded-xl p-4 space-y-2">
+              <h3 className="text-xs font-extrabold uppercase text-[#991b1b] flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4" />
+                Risk Indicators &amp; Red Flags ({active.redFlags.length})
+              </h3>
+              {active.redFlags.length > 0 ? (
+                <ul className="space-y-1.5 text-xs sm:text-sm text-[#090d16]">
+                  {active.redFlags.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="font-extrabold text-[#dc2626]">!</span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-[#334155]">
+                  No overt counterfeit red flags detected in submitted evidence.
+                </p>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {depth === 'full' && (
+        <div className="space-y-4 pt-2 border-t border-[#e2e8f0]">
+          {active.imageObservations.length > 0 && (
+            <div className="bg-[#f8fafc] border border-[#cbd5e1] rounded-xl p-4 space-y-2">
+              <h3 className="text-xs font-extrabold uppercase text-[#090d16] flex items-center gap-1.5">
+                <Eye className="w-4 h-4 text-[#1d4ed8]" />
+                Photo-by-Photo Inspection Notes
+              </h3>
+              <ul className="space-y-1 text-xs sm:text-sm text-[#1e293b] list-disc pl-5">
+                {active.imageObservations.map((obs, idx) => (
+                  <li key={idx}>{obs}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {active.recommendations.length > 0 && (
+            <div className="bg-[#f8fafc] border border-[#cbd5e1] rounded-xl p-4 space-y-2">
+              <h3 className="text-xs font-extrabold uppercase text-[#090d16] flex items-center gap-1.5">
+                <Layers className="w-4 h-4 text-[#1d4ed8]" />
+                Recommended Buyer Verification Steps
+              </h3>
+              <ul className="space-y-1 text-xs sm:text-sm text-[#1e293b] list-disc pl-5">
+                {active.recommendations.map((rec, idx) => (
+                  <li key={idx}>{rec}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="bg-[#f1f5f9] border border-[#94a3b8] rounded-xl p-4">
+            <h3 className="text-xs font-extrabold uppercase text-[#090d16] mb-1">
+              Buyer Protection / Dispute Statement
+            </h3>
+            <p className="text-xs text-[#1e293b] leading-relaxed">
+              {active.disputeSummary}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
