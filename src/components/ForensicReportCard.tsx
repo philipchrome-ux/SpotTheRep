@@ -191,3 +191,244 @@ export default function ForensicReportCard({
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 2000);
   };
+  const handleExportTxt = () => {
+    const lines = [
+      '====================================================',
+      'SPOTTHEREP FORENSIC AUTHENTICITY DOSSIER',
+      '====================================================',
+      `Item: ${active.identifiedItem}`,
+      `Brand: ${active.brand}`,
+      `Category: ${active.category}`,
+      `Verdict: ${active.verdict}`,
+      `Authenticity Index: ${active.authenticityScore} / 1000 (${active.confidenceLevel} Confidence)`,
+      `Analyzed At: ${active.analyzedAt}`,
+      `Engine: ${active.modelUsed}`,
+      '',
+      'EXECUTIVE SUMMARY',
+      active.summary,
+      '',
+      'AUTHENTICITY MARKERS',
+      ...(active.positiveMarkers.length > 0
+        ? active.positiveMarkers.map((m) => `+ ${m}`)
+        : ['None recorded']),
+      '',
+      'RISK SIGNALS & RED FLAGS',
+      ...(active.redFlags.length > 0
+        ? active.redFlags.map((r) => `! ${r}`)
+        : ['No major red flags detected']),
+      '',
+      'BUYER PROTECTION / DISPUTE STATEMENT',
+      active.disputeSummary,
+      '====================================================',
+    ];
+
+    const blob = new Blob([lines.join('\n')], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `SpotTheRep-Report-${Date.now()}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="bg-[#ffffff] border-2 border-[#090d16] rounded-2xl p-5 sm:p-6 shadow-md space-y-5 text-[#090d16]">
+      {itemsList.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-[#e2e8f0]">
+          <span className="text-xs font-extrabold uppercase text-[#334155]">
+            Batch Results ({itemsList.length}):
+          </span>
+          {itemsList.map((item, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setSelectedBatchIdx(idx)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                safeIdx === idx
+                  ? 'bg-[#1d4ed8] text-[#ffffff] border-[#1d4ed8]'
+                  : 'bg-[#f1f5f9] text-[#090d16] border-[#cbd5e1] hover:border-[#090d16]'
+              }`}
+            >
+              #{idx + 1} {item.identifiedItem.slice(0, 22)} ({item.authenticityScore})
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border ${badgeStyle}`}
+            >
+              {isPass ? (
+                <ShieldCheck className="w-4 h-4" />
+              ) : isWarn ? (
+                <AlertTriangle className="w-4 h-4" />
+              ) : (
+                <XCircle className="w-4 h-4" />
+              )}
+              {active.verdict}
+            </span>
+            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#f1f5f9] text-[#334155] border border-[#cbd5e1]">
+              {active.confidenceLevel} Confidence
+            </span>
+            <span className="text-xs font-semibold text-[#475569]">
+              {active.category}
+            </span>
+          </div>
+
+          <h2 className="text-xl sm:text-2xl font-extrabold text-[#090d16]">
+            {active.identifiedItem}
+          </h2>
+          <p className="text-xs font-bold text-[#334155]">
+            Brand: <span className="text-[#090d16]">{active.brand}</span> • Engine:{' '}
+            <span className="font-mono">{active.modelUsed}</span>
+          </p>
+        </div>
+
+        <div className="bg-[#f8fafc] border-2 border-[#cbd5e1] rounded-xl p-3.5 min-w-[180px]">
+          <div className="flex items-baseline justify-between">
+            <span className="text-[11px] font-extrabold uppercase text-[#334155]">
+              Authenticity Index
+            </span>
+            <span className="text-xs font-bold text-[#475569]">/ 1000</span>
+          </div>
+          <div className="text-3xl font-black text-[#090d16] mt-0.5">
+            {score}
+          </div>
+          <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden mt-2">
+            <div
+              className={`h-full ${barColor} transition-all`}
+              style={{ width: `${Math.min(100, Math.max(4, score / 10))}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#e2e8f0]">
+        <div className="inline-flex rounded-xl bg-[#f1f5f9] p-1 border border-[#cbd5e1]">
+          {(['compact', 'standard', 'full'] as ReportDepth[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setDepth(mode)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors ${
+                depth === mode
+                  ? 'bg-[#1d4ed8] text-[#ffffff]'
+                  : 'text-[#090d16] hover:bg-[#e2e8f0]'
+              }`}
+            >
+              {mode}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {onSaveToVault && (
+            <button
+              type="button"
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
+            >
+              {savedToast ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  Saved to Vault
+                </>
+              ) : (
+                <>
+                  <Bookmark className="w-4 h-4" />
+                  Save to Vault
+                </>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleExportTxt}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#ffffff] text-[#090d16] border-2 border-[#090d16] text-xs font-bold hover:bg-[#f1f5f9]"
+          >
+            <Download className="w-4 h-4" />
+            Export Dossier (.TXT)
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-[#f8fafc] border border-[#cbd5e1] rounded-xl p-4">
+        <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-[#1d4ed8] mb-1">
+          <Sparkles className="w-4 h-4" />
+          Forensic Summary
+        </div>
+        <p className="text-sm leading-relaxed text-[#090d16] font-medium">
+          {active.summary}
+        </p>
+      </div>
+
+      {depth !== 'compact' && (
+        <>
+          {(active.priceAnalysis.listingPriceGBP > 0 ||
+            active.priceAnalysis.estimatedMarketValueGBP > 0) && (
+            <div className="bg-[#eff6ff] border border-[#bfdbfe] rounded-xl p-4 space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-[#1d4ed8]">
+                  <TrendingUp className="w-4 h-4" />
+                  Market Price Intelligence
+                </span>
+                <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#ffffff] text-[#090d16] border border-[#93c5fd]">
+                  {active.priceAnalysis.assessment}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div>
+                  <span className="text-xs text-[#334155] block">Asking Price</span>
+                  <span className="text-base font-extrabold text-[#090d16]">
+                    {active.priceAnalysis.listingPriceGBP > 0
+                      ? formatMoney(active.priceAnalysis.listingPriceGBP, currency)
+                      : 'Not provided'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-xs text-[#334155] block">
+                    Est. Authentic Value
+                  </span>
+                  <span className="text-base font-extrabold text-[#090d16]">
+                    {active.priceAnalysis.estimatedMarketValueGBP > 0
+                      ? formatMoney(
+                          active.priceAnalysis.estimatedMarketValueGBP,
+                          currency
+                        )
+                      : 'Varies by condition'}
+                  </span>
+                </div>
+              </div>
+              <p className="text-xs text-[#1e293b]">{active.priceAnalysis.note}</p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="border-2 border-[#a7f3d0] bg-[#ecfdf5]/60 rounded-xl p-4 space-y-2">
+              <h3 className="text-xs font-extrabold uppercase text-[#065f46] flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                Verified Authenticity Markers ({active.positiveMarkers.length})
+              </h3>
+              {active.positiveMarkers.length > 0 ? (
+                <ul className="space-y-1.5 text-xs sm:text-sm text-[#090d16]">
+                  {active.positiveMarkers.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="font-extrabold text-[#059669]">✓</span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-[#334155]">
+                  No definitive factory markers confirmed from available angles.
+                </p>
+              )}
+            </div>
+
