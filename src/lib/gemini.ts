@@ -419,7 +419,7 @@ export async function analyzeItemAuthenticity(
 
   const rawImageList: { base64: string; mime: string }[] =
     images.length > 0
-      ? images.slice(0, 8)
+      ? images.slice(0, 20)
       : imageBase64
       ? [{ base64: imageBase64, mime: mimeType || "image/jpeg" }]
       : [];
@@ -430,7 +430,7 @@ export async function analyzeItemAuthenticity(
     )
   );
 
-  const prompt = `You are SpotTheRep, an expert luxury, watch, lighter, sneaker, and streetwear forensic authentication AI serving global resale marketplaces.
+  const prompt = `You are SpotTheRep, an expert luxury, watch, clothing, footwear, handbag, and streetwear forensic authentication AI serving global resale marketplaces.
 Target marketplace & currency: ${currencyCfg.regionName} (${currencyCfg.code} ${currencyCfg.symbol}).
 Analyze the submitted item across all ${compressedImages.length} attached photo(s) ${
     itemHint ? `(User hint / listing title: "${itemHint}")` : ""
@@ -464,15 +464,15 @@ Return strictly valid JSON matching the schema. All monetary numbers must be den
 
   const modelsToTry =
     engineMode === "forensic" || engineMode === "consensus"
-      ? ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
-      : ["gemini-2.5-flash", "gemini-2.0-flash"];
+      ? ["gemini-2.5-pro", "gemini-2.5-flash"]
+      : ["gemini-2.5-flash", "gemini-2.5-pro"];
 
   let rawText = "";
   let lastError: any = null;
 
   for (const modelName of modelsToTry) {
     try {
-      rawText = await runGeminiAttempt(genAI, modelName, parts, 28000);
+      rawText = await runGeminiAttempt(genAI, modelName, parts, 32000);
       if (rawText) break;
     } catch (err: any) {
       lastError = err;
@@ -482,7 +482,7 @@ Return strictly valid JSON matching the schema. All monetary numbers must be den
   if (!rawText) {
     throw new Error(
       lastError?.message ||
-        "Google Gemini servers are temporarily busy. Please tap Run AI Authenticity Check again."
+        "Google Gemini servers are temporarily busy. Please tap Run AI Audit again."
     );
   }
 
