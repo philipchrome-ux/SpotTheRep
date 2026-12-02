@@ -1,110 +1,16 @@
-// eBay search: official Browse API when EBAY_CLIENT_ID is set, otherwise a
-// realistic multi-region catalog fallback so the grid works immediately.
-const EBAY_OAUTH_URL = 'https://api.ebay.com/identity/v1/oauth2/token';
-const EBAY_SEARCH_URL = 'https://api.ebay.com/buy/browse/v1/item_summary/search';
-const EBAY_SCOPE = 'https://api.ebay.com/oauth/api_scope';
-
-const DEMO_IMAGE_BASE =
-  'https://nnsmhenyupwvntmppgbz.supabase.co/storage/v1/object/public/scan-screenshots';
+const EBAY_OAUTH_URL = 'https://ebay.com';
+const EBAY_SEARCH_URL = 'https://ebay.com';
+const EBAY_SCOPE = 'https://ebay.com';
 
 type SupportedMarketplace = 'EBAY_GB' | 'EBAY_US' | 'EBAY_DE' | 'EBAY_AU' | 'EBAY_CA';
-type SupportedCurrency = 'GBP' | 'USD' | 'EUR' | 'AUD' | 'CAD';
 
-interface RegionMeta {
-  marketplace: SupportedMarketplace;
-  currency: SupportedCurrency;
-  domain: string;
-  mkrid: string;
-  siteid: string;
-  rateFromGBP: number;
-}
-
-const REGION_CONFIG: Record<SupportedMarketplace, RegionMeta> = {
-  EBAY_GB: {
-    marketplace: 'EBAY_GB',
-    currency: 'GBP',
-    domain: 'www.ebay.co.uk',
-    mkrid: '710-53481-19255-0',
-    siteid: '3',
-    rateFromGBP: 1.0,
-  },
-  EBAY_US: {
-    marketplace: 'EBAY_US',
-    currency: 'USD',
-    domain: 'www.ebay.com',
-    mkrid: '711-53200-19255-0',
-    siteid: '0',
-    rateFromGBP: 1.29,
-  },
-  EBAY_DE: {
-    marketplace: 'EBAY_DE',
-    currency: 'EUR',
-    domain: 'www.ebay.de',
-    mkrid: '707-53477-19255-0',
-    siteid: '77',
-    rateFromGBP: 1.18,
-  },
-  EBAY_AU: {
-    marketplace: 'EBAY_AU',
-    currency: 'AUD',
-    domain: 'www.ebay.com.au',
-    mkrid: '705-53470-19255-0',
-    siteid: '15',
-    rateFromGBP: 1.96,
-  },
-  EBAY_CA: {
-    marketplace: 'EBAY_CA',
-    currency: 'CAD',
-    domain: 'www.ebay.ca',
-    mkrid: '706-53473-19255-0',
-    siteid: '2',
-    rateFromGBP: 1.78,
-  },
+const MARKETPLACE_CURRENCY: Record<SupportedMarketplace, string> = {
+  EBAY_GB: 'GBP',
+  EBAY_US: 'USD',
+  EBAY_DE: 'EUR',
+  EBAY_AU: 'AUD',
+  EBAY_CA: 'CAD',
 };
-
-function marketplaceFor(raw: string): SupportedMarketplace {
-  const upper = (raw || '').toUpperCase().trim();
-  if (upper.includes('US')) return 'EBAY_US';
-  if (upper.includes('DE') || upper.includes('EU') || upper.includes('FR') || upper.includes('IT') || upper.includes('ES')) {
-    return 'EBAY_DE';
-  }
-  if (upper.includes('AU')) return 'EBAY_AU';
-  if (upper.includes('CA')) return 'EBAY_CA';
-  return 'EBAY_GB';
-}
-
-function enduserCtxHeader(): string | null {
-  const campaignId = Deno.env.get('EBAY_EPN_CAMPAIGN_ID');
-  if (!campaignId) return null;
-  const customId = Deno.env.get('EBAY_EPN_CUSTOM_ID') ?? 'spottherep';
-  return `affiliateCampaignId=${campaignId},affiliateReferenceId=${customId}`;
-}
-
-function epnWrappedUrl(baseUrl: string, marketplace: SupportedMarketplace): string | null {
-  const campaignId = Deno.env.get('EBAY_EPN_CAMPAIGN_ID');
-  if (!campaignId) return null;
-  const customId = Deno.env.get('EBAY_EPN_CUSTOM_ID') ?? 'spottherep';
-  const meta = REGION_CONFIG[marketplace];
-  const params = new URLSearchParams({
-    mkcid: '1',
-    mkrid: meta.mkrid,
-    siteid: meta.siteid,
-    campid: campaignId,
-    customid: customId,
-    toolid: '10001',
-    mkevt: '1',
-  });
-  return `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}${params.toString()}`;
-}
-
-function affiliateOrWrapped(
-  apiUrl: string | null | undefined,
-  fallbackUrl: string,
-  marketplace: SupportedMarketplace
-): string {
-  if (apiUrl) return apiUrl;
-  return epnWrappedUrl(fallbackUrl, marketplace) || fallbackUrl;
-}
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -112,9 +18,9 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey',
 };
 
-async function getAccessToken(clientId: string, clientSecret: string): Promise<string> {
+async function getAppToken(clientId: string, clientSecret: string): Promise<string> {
   const credentials = btoa(`${clientId.trim()}:${clientSecret.trim()}`);
-  const response = await fetch(EBAY_OAUTH_URL, {
+  const res = await fetch(EBAY_OAUTH_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -122,262 +28,9 @@ async function getAccessToken(clientId: string, clientSecret: string): Promise<s
     },
     body: `grant_type=client_credentials&scope=${encodeURIComponent(EBAY_SCOPE)}`,
   });
-  if (!response.ok) {
-    const errBody = await response.text().catch(() => '');
-    throw new Error(`eBay OAuth failed (${response.status}): ${errBody.slice(0, 120)}`);
-  }
-  const data = await response.json();
-  if (!data.access_token) throw new Error('eBay OAuth returned no access token.');
+  if (!res.ok) throw new Error(`eBay OAuth failed (${res.status})`);
+  const data = await res.json();
   return data.access_token as string;
-}
-
-interface BrowseSummary {
-  itemId?: string;
-  title?: string;
-  itemWebUrl?: string;
-  itemAffiliateWebUrl?: string;
-  condition?: string;
-  price?: { value?: string; currency?: string };
-  image?: { imageUrl?: string };
-  seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: string };
-}
-
-async function ebaySearch(
-  query: string,
-  marketplace: SupportedMarketplace,
-  limit: number,
-  sort?: string,
-  condition?: string
-) {
-  const clientId = Deno.env.get('EBAY_CLIENT_ID')!;
-  const clientSecret = Deno.env.get('EBAY_CLIENT_SECRET')!;
-  const token = await getAccessToken(clientId, clientSecret);
-  const meta = REGION_CONFIG[marketplace];
-
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(Math.min(20, Math.max(1, limit || 12))),
-  });
-
-  if (sort === 'price' || sort === '-price' || sort === 'newlyListed') {
-    params.set('sort', sort);
-  }
-  if (condition === 'NEW') {
-    params.set('filter', 'conditions:{NEW}');
-  } else if (condition === 'USED') {
-    params.set('filter', 'conditions:{USED}');
-  }
-
-  const response = await fetch(`${EBAY_SEARCH_URL}?${params.toString()}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'X-EBAY-C-MARKETPLACE-ID': marketplace,
-      ...(enduserCtxHeader() ? { 'X-EBAY-C-ENDUSERCTX': enduserCtxHeader()! } : {}),
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(`eBay Browse search failed (${response.status}).`);
-  }
-
-  const data = (await response.json()) as { itemSummaries?: BrowseSummary[] };
-  const summaries = data.itemSummaries ?? [];
-
-  const items = summaries.map((item) => {
-    const itemWebUrl =
-      item.itemWebUrl ??
-      `https://${meta.domain}/sch/i.html?_nkw=${encodeURIComponent(item.title ?? query)}`;
-    const finalUrl = affiliateOrWrapped(item.itemAffiliateWebUrl, itemWebUrl, marketplace);
-    return {
-      id: item.itemId ?? '',
-      itemId: item.itemId ?? '',
-      title: item.title ?? '',
-      price: item.price?.value ? Number(item.price.value) : 0,
-      currency: item.price?.currency ?? meta.currency,
-      marketplace,
-      condition: item.condition ?? 'Pre-owned',
-      image: item.image?.imageUrl ?? null,
-      imageUrl: item.image?.imageUrl ?? null,
-      url: finalUrl,
-      itemWebUrl: finalUrl,
-      seller: item.seller ?? null,
-    };
-  });
-
-  return {
-    provider: 'ebay',
-    demo: false,
-    marketplace,
-    currency: meta.currency,
-    items,
-    results: items.map((i) => ({
-      itemId: i.itemId,
-      title: i.title,
-      price: { value: i.price.toFixed(2), currency: i.currency },
-      condition: i.condition,
-      imageUrl: i.imageUrl,
-      itemWebUrl: i.itemWebUrl,
-      itemAffiliateWebUrl: i.itemWebUrl,
-      seller: i.seller,
-    })),
-  };
-}
-
-interface MockItem {
-  id: string;
-  title: string;
-  priceGBP: number;
-  condition: string;
-  image: string;
-  category: string;
-  seller: { username: string; feedbackPercentage: string; feedbackScore: string };
-}
-
-const MOCK_CATALOG: MockItem[] = [
-  {
-    id: '195612384702',
-    title: 'Nike Air Jordan 1 Retro High OG - Chicago Red/White - UK 9 / US 10 - Deadstock',
-    priceGBP: 325.0,
-    condition: 'New with box',
-    image: `${DEMO_IMAGE_BASE}/mock-sneaker-1.jpg`,
-    category: 'sneakers',
-    seller: { username: 'kickscollector_uk', feedbackPercentage: '99.7', feedbackScore: '2418' },
-  },
-  {
-    id: '196724519038',
-    title: 'Nike Dunk Low Retro Panda Black White - UK 8.5 / US 9.5 - Brand New In Box',
-    priceGBP: 105.0,
-    condition: 'New with box',
-    image: `${DEMO_IMAGE_BASE}/mock-sneaker-2.jpg`,
-    category: 'sneakers',
-    seller: { username: 'sneakerroom_gb', feedbackPercentage: '98.9', feedbackScore: '10233' },
-  },
-  {
-    id: '194831256704',
-    title: 'Louis Vuitton Neverfull MM Monogram Canvas Tote - Excellent + Dust Bag',
-    priceGBP: 1145.0,
-    condition: 'Pre-owned | Excellent',
-    image: `${DEMO_IMAGE_BASE}/mock-bag-1.jpg`,
-    category: 'bags',
-    seller: { username: 'luxuryauthentic_ldn', feedbackPercentage: '99.9', feedbackScore: '3871' },
-  },
-  {
-    id: '195204918476',
-    title: 'Prada Re-Edition 2005 Re-Nylon Shoulder Bag - Black - Authenticity Card',
-    priceGBP: 980.0,
-    condition: 'Pre-owned | Very Good',
-    image: `${DEMO_IMAGE_BASE}/mock-bag-2.jpg`,
-    category: 'bags',
-    seller: { username: 'designer_resale_co', feedbackPercentage: '99.2', feedbackScore: '1567' },
-  },
-  {
-    id: '197530921847',
-    title: 'Supreme Box Logo Hooded Sweatshirt FW23 Black - Size M - With Receipt',
-    priceGBP: 248.0,
-    condition: 'New without tags',
-    image: `${DEMO_IMAGE_BASE}/mock-streetwear-1.jpg`,
-    category: 'streetwear',
-    seller: { username: 'boxlogolooter', feedbackPercentage: '99.5', feedbackScore: '892' },
-  },
-  {
-    id: '196614072539',
-    title: 'Stone Island Ghost Piece Overshirt - Navy - Large - Compass Badge CLG',
-    priceGBP: 176.5,
-    condition: 'Pre-owned | Very Good',
-    image: `${DEMO_IMAGE_BASE}/mock-streetwear-2.jpg`,
-    category: 'streetwear',
-    seller: { username: 'vintageterrace_uk', feedbackPercentage: '98.4', feedbackScore: '3441' },
-  },
-  {
-    id: '198307564121',
-    title: 'Rolex Submariner Date 116610LN Stainless Steel Black Dial - Box & Papers',
-    priceGBP: 9450.0,
-    condition: 'Pre-owned | Excellent',
-    image: `${DEMO_IMAGE_BASE}/mock-watch-1.jpg`,
-    category: 'watches',
-    seller: { username: 'watchmakers_uk', feedbackPercentage: '100', feedbackScore: '528' },
-  },
-  {
-    id: '197902134658',
-    title: 'Omega Seamaster Diver 300M Co-Axial 41mm - Blue Wave Dial - Full Set',
-    priceGBP: 3250.0,
-    condition: 'Pre-owned | Very Good',
-    image: `${DEMO_IMAGE_BASE}/mock-watch-2.jpg`,
-    category: 'watches',
-    seller: { username: 'precisiontimepieces', feedbackPercentage: '99.8', feedbackScore: '1930' },
-  },
-];
-
-function mockSearchResult(
-  query: string,
-  marketplace: SupportedMarketplace,
-  sort?: string,
-  condition?: string,
-  warningNote?: string
-) {
-  const meta = REGION_CONFIG[marketplace];
-  const q = query.trim().toLowerCase();
-  let list = [...MOCK_CATALOG];
-
-  if (condition === 'NEW') {
-    list = list.filter((i) => i.condition.toLowerCase().includes('new'));
-  } else if (condition === 'USED') {
-    list = list.filter((i) => i.condition.toLowerCase().includes('pre-owned'));
-  }
-
-  if (q) {
-    const words = q.split(/\s+/);
-    const matched = list.filter((item) => {
-      const hay = `${item.title} ${item.category}`.toLowerCase();
-      return words.some((w) => hay.includes(w));
-    });
-    if (matched.length > 0) list = matched;
-  }
-
-  if (sort === 'price') {
-    list.sort((a, b) => a.priceGBP - b.priceGBP);
-  } else if (sort === '-price') {
-    list.sort((a, b) => b.priceGBP - a.priceGBP);
-  }
-
-  const items = list.map((item) => {
-    const convertedPrice = Math.round(item.priceGBP * meta.rateFromGBP * 100) / 100;
-    const baseUrl = `https://${meta.domain}/itm/${item.id}`;
-    const url = affiliateOrWrapped(null, baseUrl, marketplace);
-    return {
-      id: item.id,
-      itemId: item.id,
-      title: item.title,
-      price: convertedPrice,
-      currency: meta.currency,
-      marketplace,
-      condition: item.condition,
-      image: item.image,
-      imageUrl: item.image,
-      url,
-      itemWebUrl: url,
-      seller: item.seller,
-    };
-  });
-
-  return {
-    provider: 'demo',
-    demo: true,
-    marketplace,
-    currency: meta.currency,
-    warning: warningNote || null,
-    items,
-    results: items.map((i) => ({
-      itemId: i.itemId,
-      title: i.title,
-      price: { value: i.price.toFixed(2), currency: i.currency },
-      condition: i.condition,
-      imageUrl: i.imageUrl,
-      itemWebUrl: i.itemWebUrl,
-      itemAffiliateWebUrl: i.itemWebUrl,
-      seller: i.seller,
-    })),
-  };
 }
 
 Deno.serve(async (req: Request) => {
@@ -386,67 +39,134 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const body = (await req.json().catch(() => ({}))) as {
-      action?: string;
-      query?: string;
-      itemId?: string;
-      marketplace?: string;
-      limit?: number;
-      sort?: string;
-      condition?: string;
-    };
+    const body = await req.json().catch(() => ({}));
+    const marketplace = (body.marketplace || 'EBAY_US') as SupportedMarketplace;
+    const currency = MARKETPLACE_CURRENCY[marketplace] || 'USD';
+    const query = String(body.query || '').trim();
+    const categoryId = body.categoryId && body.categoryId !== 'all' ? String(body.categoryId) : '';
 
-    const marketplace = marketplaceFor(body.marketplace ?? 'EBAY_GB');
-    const query = typeof body.query === 'string' ? body.query.trim() : '';
-
-    if (!query) {
+    if (!query && !categoryId) {
       return new Response(
-        JSON.stringify({
-          items: [],
-          results: [],
-          marketplace,
-          currency: REGION_CONFIG[marketplace].currency,
-          error: 'Missing search query.',
-        }),
+        JSON.stringify({ items: [], total: 0, error: 'Enter a search term or choose a category.' }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     const clientId = Deno.env.get('EBAY_CLIENT_ID');
     const clientSecret = Deno.env.get('EBAY_CLIENT_SECRET');
-
-    if (clientId && clientSecret) {
-      try {
-        const result = await ebaySearch(
-          query,
-          marketplace,
-          body.limit ?? 12,
-          body.sort,
-          body.condition
-        );
-        return new Response(JSON.stringify(result), {
-          status: 200,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'eBay API error';
-        return new Response(
-          JSON.stringify(mockSearchResult(query, marketplace, body.sort, body.condition, msg)),
-          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
+    if (!clientId || !clientSecret) {
+      return new Response(
+        JSON.stringify({
+          items: [],
+          total: 0,
+          error: 'Missing EBAY_CLIENT_ID or EBAY_CLIENT_SECRET in Supabase Edge Function secrets.',
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
+    const token = await getAppToken(clientId, clientSecret);
+    const params = new URLSearchParams({
+      limit: String(Math.min(50, Math.max(1, Number(body.limit) || 24))),
+      offset: String(Math.max(0, Number(body.offset) || 0)),
+    });
+
+    if (query) params.set('q', query);
+    if (categoryId) params.set('category_ids', categoryId);
+
+    // Sort mapping
+    if (body.sort === 'price_asc') params.set('sort', 'price');
+    else if (body.sort === 'price_desc') params.set('sort', '-price');
+    else if (body.sort === 'newly_listed') params.set('sort', 'newlyListed');
+    else if (body.sort === 'ending_soonest') params.set('sort', 'endingSoonest');
+
+    // Dynamic Browse API filters
+    const filters: string[] = [];
+    if (body.buyingFormat === 'buy_it_now') filters.push('buyingOptions:{FIXED_PRICE}');
+    else if (body.buyingFormat === 'auction') filters.push('buyingOptions:{AUCTION}');
+    else if (body.buyingFormat === 'best_offer') filters.push('buyingOptions:{BEST_OFFER}');
+
+    if (body.condition === 'new') filters.push('conditions:{NEW}');
+    else if (body.condition === 'open_box') filters.push('conditions:{OPEN_BOX}');
+    else if (body.condition === 'used') filters.push('conditions:{USED}');
+    else if (body.condition === 'parts') filters.push('conditions:{FOR_PARTS_OR_NOT_WORKING}');
+
+    if (body.minPrice || body.maxPrice) {
+      const min = body.minPrice ? Number(body.minPrice) : '';
+      const max = body.maxPrice ? Number(body.maxPrice) : '';
+      filters.push(`price:[${min}..${max}]`);
+      filters.push(`priceCurrency:${currency}`);
+    }
+
+    if (body.freePostageOnly) filters.push('maxDeliveryCost:0');
+    if (body.returnsOnly) filters.push('returnsAccepted:true');
+    if (body.deliveryPostalCode) {
+      filters.push(`deliveryPostalCode:${String(body.deliveryPostalCode).replace(/\s+/g, '')}`);
+    }
+
+    if (filters.length > 0) {
+      params.set('filter', filters.join(','));
+    }
+
+    const res = await fetch(`${EBAY_SEARCH_URL}?${params.toString()}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-EBAY-C-MARKETPLACE-ID': marketplace,
+      },
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`eBay Browse API error (${res.status}): ${errText.slice(0, 140)}`);
+    }
+
+    const data = await res.json();
+    const summaries = Array.isArray(data.itemSummaries) ? data.itemSummaries : [];
+
+    const items = summaries.map((item: any) => {
+      const shippingOption = Array.isArray(item.shippingOptions) ? item.shippingOptions[0] : null;
+      const shippingCost = Number(shippingOption?.shippingCost?.value ?? 0);
+      const buyingOptions: string[] = Array.isArray(item.buyingOptions) ? item.buyingOptions : [];
+
+      return {
+        id: item.itemId,
+        title: item.title,
+        categoryId: item.categories?.[0]?.categoryId,
+        categoryName: item.categories?.[0]?.categoryName || 'General',
+        condition: item.condition || 'Pre-owned',
+        priceLocal: Number(item.price?.value ?? 0),
+        currency: item.price?.currency || currency,
+        postageLocal: shippingCost,
+        freePostage: shippingCost === 0,
+        authenticityGuarantee: Boolean(item.qualifiedPrograms?.includes('AUTHENTICITY_GUARANTEE')),
+        returnsAccepted: Boolean(item.returnTerms?.returnsAccepted),
+        buyingFormat: buyingOptions.includes('AUCTION')
+          ? 'Auction'
+          : buyingOptions.includes('BEST_OFFER')
+          ? 'Best Offer'
+          : 'Buy It Now',
+        bidsCount: item.bidCount ?? 0,
+        timeLeft: item.itemEndDate || undefined,
+        watchersCount: item.watchCount ?? undefined,
+        imageUrl: item.image?.imageUrl || '',
+        itemUrl: item.itemAffiliateWebUrl || item.itemWebUrl || '',
+        location: [item.itemLocation?.city, item.itemLocation?.country].filter(Boolean).join(', '),
+        sellerUsername: item.seller?.username || 'ebay_seller',
+        sellerFeedbackPct: Number(item.seller?.feedbackPercentage ?? 99),
+        sellerFeedbackScore: Number(item.seller?.feedbackScore ?? 0),
+      };
+    });
+
     return new Response(
-      JSON.stringify(mockSearchResult(query, marketplace, body.sort, body.condition)),
+      JSON.stringify({ items, total: data.total ?? items.length, marketplace, currency }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
-  } catch (e) {
+  } catch (err) {
     return new Response(
       JSON.stringify({
         items: [],
-        results: [],
-        error: e instanceof Error ? e.message : 'eBay search failed.',
+        total: 0,
+        error: err instanceof Error ? err.message : 'Failed to query eBay.',
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
