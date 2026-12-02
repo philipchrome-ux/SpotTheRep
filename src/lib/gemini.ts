@@ -1,22 +1,22 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 
-export type CurrencyCode = 'GBP' | 'USD' | 'EUR' | 'AUD' | 'CAD' | 'JPY';
-export type EngineMode = 'fast' | 'deep';
+export type CurrencyCode = 'USD' | 'GBP' | 'EUR' | 'AUD' | 'CAD' | 'JPY';
+export type EngineMode = 'flash' | 'pro';
 
 export interface CurrencyConfig {
   code: CurrencyCode;
   symbol: string;
+  name: string;
   rateFromGBP: number;
-  locale: string;
 }
 
 export const SUPPORTED_CURRENCIES: CurrencyConfig[] = [
-  { code: 'USD', symbol: '$', rateFromGBP: 1.27, locale: 'en-US' },
-  { code: 'GBP', symbol: '£', rateFromGBP: 1.0, locale: 'en-GB' },
-  { code: 'EUR', symbol: '€', rateFromGBP: 1.17, locale: 'de-DE' },
-  { code: 'AUD', symbol: 'A$', rateFromGBP: 1.94, locale: 'en-AU' },
-  { code: 'CAD', symbol: 'C$', rateFromGBP: 1.76, locale: 'en-CA' },
-  { code: 'JPY', symbol: '¥', rateFromGBP: 192.0, locale: 'ja-JP' },
+  { code: 'USD', symbol: '$', name: 'US Dollar', rateFromGBP: 1.27 },
+  { code: 'GBP', symbol: '£', name: 'British Pound', rateFromGBP: 1.0 },
+  { code: 'EUR', symbol: '€', name: 'Euro', rateFromGBP: 1.17 },
+  { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', rateFromGBP: 1.93 },
+  { code: 'CAD', symbol: 'C$', name: 'Canadian Dollar', rateFromGBP: 1.76 },
+  { code: 'JPY', symbol: '¥', name: 'Japanese Yen', rateFromGBP: 193.0 },
 ];
 
 export function getCurrencyConfig(code: CurrencyCode): CurrencyConfig {
@@ -36,137 +36,264 @@ export function convertToGBP(amount: number, source: CurrencyCode): number {
 export function formatMoney(amountGBP: number, currency: CurrencyCode): string {
   const cfg = getCurrencyConfig(currency);
   const converted = convertFromGBP(amountGBP, currency);
-  return new Intl.NumberFormat(cfg.locale, {
-    style: 'currency',
-    currency: cfg.code,
-    maximumFractionDigits: currency === 'JPY' ? 0 : 2,
-  }).format(converted);
+  if (currency === 'JPY') {
+    return `${cfg.symbol}${Math.round(converted).toLocaleString()}`;
+  }
+  return `${cfg.symbol}${converted.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
-export interface EvidenceMarker {
-  category: string;
-  observation: string;
+export interface ForensicEvidencePoint {
+  area: string;
   status: 'pass' | 'warning' | 'fail';
-}
-
-export interface PriceAnalysis {
-  listingPriceGBP: number;
-  marketAverageGBP: number;
-  marketLowGBP: number;
-  marketHighGBP: number;
-  verdict: string;
-  explanation: string;
+  observation: string;
+  benchmark: string;
 }
 
 export interface ForensicResult {
   identifiedItem: string;
+  brand: string;
   category: string;
   authenticityScore: number; // 0 to 1000
-  verdict: 'AUTHENTIC' | 'CAUTION' | 'HIGH RISK';
+  verdict: 'HIGH CONFIDENCE AUTHENTIC' | 'INCONCLUSIVE / NEEDS MORE PHOTOS' | 'HIGH COUNTERFEIT RISK';
   confidenceLevel: 'High' | 'Medium' | 'Low';
-  summary: string;
-  evidenceMarkers: EvidenceMarker[];
+  executiveSummary: string;
   redFlags: string[];
-  positiveSignals: string[];
-  priceAnalysis?: PriceAnalysis;
-  sellerRiskNotes: string;
-  recommendedNextSteps: string[];
-  disputeEvidenceText: string;
+  positiveMarkers: string[];
+  evidenceBreakdown: ForensicEvidencePoint[];
+  missingPhotoRequests: string[];
+  priceAnalysis: {
+    listingPriceGBP: number;
+    estimatedMarketLowGBP: number;
+    estimatedMarketHighGBP: number;
+    priceVerdict: string;
+  };
+  disputeSummary: string;
+  modelUsed?: string;
 }
 
-export interface AuditInput {
+const API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
+
+function getClient(): GoogleGenerativeAI {
+  if (!API_KEY) {
+    throw new Error('Missing VITE_GEMINI_API_KEY in Vercel environment variables.');
+  }
+  return new GoogleGenerativeAI(API_KEY);
+}
+
+const FORENSIC_SCHEMA = {
+  type: SchemaType.OBJECT,
+  properties: {
+    identifiedItem: { type: SchemaType.STRING },
+    brand: { type: SchemaType.STRING },
+    category: { type: SchemaType.STRING },
+    authenticityScore: { type: SchemaType.NUMBER },
+    verdict: {
+      type: SchemaType.STRING,
+      enum: ['HIGH CONFIDENCE AUTHENTIC', 'INCONCLUSIVE / NEEDS MORE PHOTOS', 'HIGH COUNTERFEIT RISK'],
+    },
+    confidenceLevel: {
+      type: SchemaType.STRING,
+      enum: ['High', 'Medium', 'Low'],
+    },
+    executiveSummary: { type: SchemaType.STRING },
+    redFlags: {
+      type: SchemaType.ARRAY,
+      items: { type: SchemaType.STRING },
+    },
+    positiveMarkers: {
+      type: SchemaType.ARRAY,
+      items: { type: SchemaType.STRING },
+    },
+    evidenceBreakdown: {
+      type: SchemaType.ARRAY,
+      items: {
+        type: SchemaType.OBJECT,
+        properties: {
+          area: { type: SchemaType.STRING },
+          status: { type: SchemaType.STRING, enum: ['pass', 'warning', 'fail'] },
+          observation: { type: SchemaType.STRING },
+          benchmark: { type: SchemaType.STRING },
+        },
+        required: ['area', 'status', 'observation', 'benchmark'],
+      },
+    },
+    missingPhotoRequests: {
+      type: SchemaType.ARRAY,
+      items: { type: SchemaType.STRING },
+    },
+    priceAnalysis: {
+      type: SchemaType.OBJECT,
+      properties: {
+        listingPriceGBP: { type: SchemaType.NUMBER },
+        estimatedMarketLowGBP: { type: SchemaType.NUMBER },
+        estimatedMarketHighGBP: { type: SchemaType.NUMBER },
+        priceVerdict: { type: SchemaType.STRING },
+      },
+      required: ['listingPriceGBP', 'estimatedMarketLowGBP', 'estimatedMarketHighGBP', 'priceVerdict'],
+    },
+    disputeSummary: { type: SchemaType.STRING },
+  },
+  required: [
+    'identifiedItem',
+    'brand',
+    'category',
+    'authenticityScore',
+    'verdict',
+    'confidenceLevel',
+    'executiveSummary',
+    'redFlags',
+    'positiveMarkers',
+    'evidenceBreakdown',
+    'missingPhotoRequests',
+    'priceAnalysis',
+    'disputeSummary',
+  ],
+};
+
+function getModelFallbackChain(mode: EngineMode): string[] {
+  if (mode === 'pro') {
+    return ['gemini-3.5-pro', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+  }
+  return ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.0-flash'];
+}
+
+async function generateWithFallback(
+  mode: EngineMode,
+  parts: any[]
+): Promise<{ text: string; modelUsed: string }> {
+  const genAI = getClient();
+  const candidates = getModelFallbackChain(mode);
+  let lastError: any = null;
+
+  for (const modelName of candidates) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: FORENSIC_SCHEMA as any,
+          temperature: 0.15,
+        },
+      });
+
+      const response = await model.generateContent(parts);
+      const text = response.response.text();
+      if (text) {
+        return { text, modelUsed: modelName };
+      }
+    } catch (err: any) {
+      lastError = err;
+      const msg = String(err?.message || '');
+      const isModelNotFound =
+        msg.includes('404') ||
+        msg.includes('not found') ||
+        msg.includes('no longer available') ||
+        msg.includes('not supported');
+
+      if (!isModelNotFound) {
+        throw err;
+      }
+      // Otherwise continue to the next model in the fallback chain
+    }
+  }
+
+  throw lastError || new Error('All Gemini models failed to respond.');
+}
+
+export interface AnalyzeItemInput {
   title?: string;
-  description?: string;
-  priceGBP?: number;
-  sellerName?: string;
-  sellerFeedbackScore?: number;
-  sellerFeedbackPercent?: string;
   listingUrl?: string;
-  condition?: string;
-  category?: string;
-  imageBase64List?: { data: string; mimeType: string }[];
+  priceGBP?: number;
+  sellerNotes?: string;
+  imageBase64List?: { mimeType: string; data: string }[];
+  imageUrls?: string[];
   mode?: EngineMode;
 }
 
-const SYSTEM_PROMPT = `You are SpotTheRep, a global forensic authentication and counterfeit-detection AI covering ALL product categories (electronics, luxury goods, sneakers, watches, trading cards, collectibles, auto parts, cosmetics, tools, instruments, and apparel).
-Analyze the provided listing details and/or images objectively without geographic or brand bias.
-Return ONLY valid JSON matching this exact schema:
-{
-  "identifiedItem": "string",
-  "category": "string",
-  "authenticityScore": 0,
-  "verdict": "AUTHENTIC | CAUTION | HIGH RISK",
-  "confidenceLevel": "High | Medium | Low",
-  "summary": "string",
-  "evidenceMarkers": [
-    { "category": "string", "observation": "string", "status": "pass | warning | fail" }
-  ],
-  "redFlags": ["string"],
-  "positiveSignals": ["string"],
-  "priceAnalysis": {
-    "listingPriceGBP": 0,
-    "marketAverageGBP": 0,
-    "marketLowGBP": 0,
-    "marketHighGBP": 0,
-    "verdict": "string",
-    "explanation": "string"
-  },
-  "sellerRiskNotes": "string",
-  "recommendedNextSteps": ["string"],
-  "disputeEvidenceText": "string"
-}`;
-
-export async function analyzeItemAuthenticity(input: AuditInput): Promise<ForensicResult> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('Missing VITE_GEMINI_API_KEY in environment configuration.');
+async function fetchImageUrlAsInlineData(
+  url: string
+): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const arrayBuffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    let binary = '';
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return {
+      inlineData: {
+        mimeType: blob.type || 'image/jpeg',
+        data: btoa(binary),
+      },
+    };
+  } catch {
+    return null;
   }
+}
 
-  const genAI = new GoogleGenerativeAI(apiKey);
-  const modelName = input.mode === 'deep' ? 'gemini-2.5-pro' : 'gemini-2.5-flash';
-  const model = genAI.getGenerativeModel({
-    model: modelName,
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.2,
-    },
-  });
+export async function analyzeItemAuthenticity(input: AnalyzeItemInput): Promise<ForensicResult> {
+  const mode = input.mode || 'flash';
+  const parts: any[] = [];
 
-  const parts: any[] = [
-    { text: SYSTEM_PROMPT },
-    {
-      text: `Audit Request Payload:
-- Title: ${input.title || 'Not provided'}
-- Category: ${input.category || 'General'}
-- Condition: ${input.condition || 'Not specified'}
-- Listing Price (GBP equivalent): ${typeof input.priceGBP === 'number' ? input.priceGBP : 'Unknown'}
-- Seller: ${input.sellerName || 'Unknown'} (Feedback: ${input.sellerFeedbackPercent || 'N/A'}, Score: ${input.sellerFeedbackScore ?? 'N/A'})
-- Listing URL: ${input.listingUrl || 'N/A'}
-- Additional Notes/Description: ${input.description || 'None provided'}`,
-    },
-  ];
+  const prompt = `You are SpotTheRep, a world-class forensic authentication specialist across ALL retail categories (luxury fashion, sneakers, watches, electronics, trading cards, collectibles, cameras, musical instruments, tools, cosmetics, automotive parts, etc.).
+
+Analyze the provided photos and listing metadata to determine authenticity on a 0–1000 scale:
+- 750–1000: HIGH CONFIDENCE AUTHENTIC
+- 450–749: INCONCLUSIVE / NEEDS MORE PHOTOS
+- 0–449: HIGH COUNTERFEIT RISK
+
+Automatically identify the exact item name, brand, model, and category from the visual evidence even if no title is supplied.
+Inspect typography, stitching/build tolerances, serial formatting, materials, hardware/packaging, holograms, and price realism.
+
+Metadata provided:
+- Title hint (if any): ${input.title || 'Not provided — identify automatically from images'}
+- Listing URL: ${input.listingUrl || 'Not provided'}
+- Asking Price (GBP): ${typeof input.priceGBP === 'number' && input.priceGBP > 0 ? input.priceGBP.toFixed(2) : 'Not provided'}
+- Seller Claims / Notes: ${input.sellerNotes || 'None'}
+
+Return strictly valid JSON matching the schema.`;
+
+  parts.push({ text: prompt });
 
   if (input.imageBase64List && input.imageBase64List.length > 0) {
-    for (const img of input.imageBase64List) {
+    for (const img of input.imageBase64List.slice(0, 12)) {
       parts.push({
         inlineData: {
+          mimeType: img.mimeType || 'image/jpeg',
           data: img.data,
-          mimeType: img.mimeType,
         },
       });
     }
   }
 
-  const result = await model.generateContent(parts);
-  const rawText = result.response.text();
-  const parsed = JSON.parse(rawText) as ForensicResult;
+  if (input.imageUrls && input.imageUrls.length > 0) {
+    const fetched = await Promise.all(
+      input.imageUrls.slice(0, 6).map((url) => fetchImageUrlAsInlineData(url))
+    );
+    for (const item of fetched) {
+      if (item) parts.push(item);
+    }
+  }
+
+  const { text, modelUsed } = await generateWithFallback(mode, parts);
+  const parsed = JSON.parse(text) as ForensicResult;
+  parsed.modelUsed = modelUsed;
   return parsed;
 }
 
-export async function analyzeBatchItems(inputs: AuditInput[]): Promise<ForensicResult[]> {
+export async function analyzeBatchItems(
+  items: AnalyzeItemInput[],
+  mode: EngineMode = 'flash'
+): Promise<ForensicResult[]> {
   const results: ForensicResult[] = [];
-  for (const item of inputs) {
-    const res = await analyzeItemAuthenticity(item);
+  for (const item of items) {
+    const res = await analyzeItemAuthenticity({ ...item, mode });
     results.push(res);
   }
   return results;
