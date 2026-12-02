@@ -1,731 +1,987 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   Search,
-  Globe,
-  Bookmark,
-  Wrench,
-  KeyRound,
-  Award,
-  ExternalLink,
+  Archive,
   QrCode,
-  CheckCircle2,
-  Trash2,
-  Download,
-  Eye,
-  ArrowLeft,
-  Sparkles,
   Link2,
-  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  Globe,
+  LogOut,
+  User,
   X,
-} from "lucide-react";
-import QRCode from "qrcode";
-import { ScannerTab } from "./components/ScannerTab";
-import { ForensicReportCard } from "./components/ForensicReportCard";
-import { ForensicResult, formatMoney } from "./lib/gemini";
-import { supabase } from "./lib/supabase";
+  ExternalLink,
+  Copy,
+  Check,
+  Trash2,
+  Eye,
+  Lock,
+  RefreshCw,
+} from 'lucide-react';
+import { supabase } from './lib/supabase';
+import {
+  CurrencyCode,
+  SUPPORTED_CURRENCIES,
+  ForensicResult,
+  formatMoney,
+} from './lib/gemini';
+import ScannerTab from './components/ScannerTab';
+import ForensicReportCard from './components/ForensicReportCard';
 
-type ActiveTab = "scanner" | "sites" | "vault" | "studio";
+type ActiveTab = 'scanner' | 'vault' | 'qr';
 
-const VERIFIED_MARKETPLACES = [
-  {
-    name: "eBay Authenticity Guarantee (UK / US / DE / AU / CA)",
-    category: "Sneakers, Watches, Handbags, Jewellery",
-    protection:
-      "Free physical inspection by independent authenticators + eBay Money Back Guarantee",
-    url: "https://www.ebay.co.uk/b/Authenticity-Guarantee/bn_7117595177",
-  },
-  {
-    name: "Vestiaire Collective",
-    category: "Designer Apparel & Luxury Bags",
-    protection:
-      "Physical quality & authenticity control hub available before dispatch",
-    url: "https://www.vestiairecollective.com/",
-  },
-  {
-    name: "StockX",
-    category: "Sneakers, Streetwear, Collectibles",
-    protection:
-      "Multi-stage deadstock & authenticity verification prior to payout",
-    url: "https://stockx.com/",
-  },
-  {
-    name: "Chrono24",
-    category: "Luxury Watches",
-    protection:
-      "Escrow payment protection + Certified Authenticity option",
-    url: "https://www.chrono24.com/",
-  },
+interface EbayConnection {
+  ebay_username: string;
+  marketplace: string;
+  updated_at?: string;
+}
+
+interface VaultItem {
+  id: string;
+  created_at: string;
+  item_title: string;
+  item_url?: string;
+  image_url?: string;
+  listing_price_gbp?: number;
+  report: ForensicResult;
+}
+
+const EBAY_MARKETPLACES = [
+  { id: 'EBAY_US', label: 'eBay United States (ebay.com)', currency: 'USD' as CurrencyCode },
+  { id: 'EBAY_GB', label: 'eBay United Kingdom (ebay.co.uk)', currency: 'GBP' as CurrencyCode },
+  { id: 'EBAY_DE', label: 'eBay Germany (ebay.de)', currency: 'EUR' as CurrencyCode },
+  { id: 'EBAY_AU', label: 'eBay Australia (ebay.com.au)', currency: 'AUD' as CurrencyCode },
+  { id: 'EBAY_CA', label: 'eBay Canada (ebay.ca)', currency: 'CAD' as CurrencyCode },
+  { id: 'EBAY_FR', label: 'eBay France (ebay.fr)', currency: 'EUR' as CurrencyCode },
+  { id: 'EBAY_IT', label: 'eBay Italy (ebay.it)', currency: 'EUR' as CurrencyCode },
+  { id: 'EBAY_ES', label: 'eBay Spain (ebay.es)', currency: 'EUR' as CurrencyCode },
 ];
 
-export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("scanner");
-  const [scansRemaining, setScansRemaining] = useState<number>(3);
-  const [vaultItems, setVaultItems] = useState<ForensicResult[]>(() => {
-    try {
-      const saved = localStorage.getItem("spottherep_vault");
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [selectedVaultReport, setSelectedVaultReport] =
-    useState<ForensicResult | null>(null);
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('scanner');
+  const [currency, setCurrency] = useState<CurrencyCode>('USD');
 
-  // eBay Account Connection Drawer State
-  const [ebayConnected, setEbayConnected] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("spottherep_ebay_connected") === "true";
-    } catch {
-      return false;
-    }
-  });
-  const [ebayUsername, setEbayUsername] = useState<string>(() => {
-    try {
-      return localStorage.getItem("spottherep_ebay_user") || "";
-    } catch {
-      return "";
-    }
-  });
-  const [ebayDrawerOpen, setEbayDrawerOpen] = useState<boolean>(false);
-  const [ebayTokenInput, setEbayTokenInput] = useState<string>("");
-  const [ebayHandleInput, setEbayHandleInput] = useState<string>(ebayUsername);
-  const [ebaySyncing, setEbaySyncing] = useState<boolean>(false);
-  const [ebayStatusMsg, setEbayStatusMsg] = useState<string | null>(null);
+  const [session, setSession] = useState<any>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  // Seller Studio State
-  const [studioItemName, setStudioItemName] = useState("");
-  const [studioCaseId, setStudioCaseId] = useState("");
-  const [studioQrDataUrl, setStudioQrDataUrl] = useState<string | null>(null);
-  const [studioGenerated, setStudioGenerated] = useState(false);
+  const [ebayConnection, setEbayConnection] = useState<EbayConnection | null>(null);
+  const [ebayModalOpen, setEbayModalOpen] = useState(false);
+  const [ebayUsernameInput, setEbayUsernameInput] = useState('');
+  const [ebayMarketplaceInput, setEbayMarketplaceInput] = useState('EBAY_US');
+  const [ebayAccessTokenInput, setEbayAccessTokenInput] = useState('');
+  const [ebayRefreshTokenInput, setEbayRefreshTokenInput] = useState('');
+  const [ebayLinking, setEbayLinking] = useState(false);
+  const [ebayLinkStatus, setEbayLinkStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
-  const hasApiKey = Boolean(
-    import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.VITE_GOOGLE_API_KEY
-  );
+  const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
+  const [selectedVaultReport, setSelectedVaultReport] = useState<ForensicResult | null>(null);
+
+  const [qrTitle, setQrTitle] = useState('');
+  const [qrListingUrl, setQrListingUrl] = useState('');
+  const [qrSerial, setQrSerial] = useState('');
+  const [qrAuditId, setQrAuditId] = useState(() => `STR-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [copiedQrLink, setCopiedQrLink] = useState(false);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("spottherep_vault");
-      if (saved) setVaultItems(JSON.parse(saved));
-    } catch {}
-  }, [activeTab]);
+    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
+      setSession(currentSession);
+      if (currentSession?.user) {
+        fetchEbayConnection(currentSession.user.id);
+      }
+    });
 
-  const handleDecrementScan = () => {
-    setScansRemaining((prev) => Math.max(0, prev - 1));
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+      if (newSession?.user) {
+        fetchEbayConnection(newSession.user.id);
+      } else {
+        setEbayConnection(null);
+      }
+    });
+
+    const savedVault = localStorage.getItem('spottherep_vault_v2');
+    if (savedVault) {
+      try {
+        setVaultItems(JSON.parse(savedVault));
+      } catch {
+        setVaultItems([]);
+      }
+    }
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const fetchEbayConnection = async (userId: string) => {
+    const { data, error } = await supabase
+      .from('ebay_connections')
+      .select('ebay_username, marketplace, updated_at')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (!error && data) {
+      setEbayConnection(data);
+    }
   };
 
-  const handleDeleteVaultItem = (caseId?: string) => {
-    if (!caseId) return;
-    const updated = vaultItems.filter((item) => item.caseId !== caseId);
-    setVaultItems(updated);
-    if (selectedVaultReport?.caseId === caseId) {
-      setSelectedVaultReport(null);
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthError(null);
+
+    try {
+      if (authMode === 'signup') {
+        const { error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+        setAuthModalOpen(false);
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+        setAuthModalOpen(false);
+      }
+      setAuthEmail('');
+      setAuthPassword('');
+    } catch (err: any) {
+      setAuthError(err?.message || 'Authentication failed. Check your credentials.');
+    } finally {
+      setAuthLoading(false);
     }
-    localStorage.setItem("spottherep_vault", JSON.stringify(updated));
+  };
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    setEbayConnection(null);
   };
 
   const handleConnectEbay = async (e: React.FormEvent) => {
     e.preventDefault();
-    setEbaySyncing(true);
-    setEbayStatusMsg(null);
-    const cleanHandle = ebayHandleInput.trim() || "ebay_buyer_uk";
+    if (!session?.user) {
+      setEbayModalOpen(false);
+      setAuthModalOpen(true);
+      return;
+    }
+
+    if (!ebayAccessTokenInput.trim()) {
+      setEbayLinkStatus({
+        type: 'error',
+        message: 'Paste a valid eBay OAuth User Access Token to link your account.',
+      });
+      return;
+    }
+
+    setEbayLinking(true);
+    setEbayLinkStatus(null);
 
     try {
-      await supabase.functions.invoke("ebay-account-sync", {
+      const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
         body: {
-          action: "connect",
-          username: cleanHandle,
-          oauthToken: ebayTokenInput.trim() || undefined,
+          action: 'connect_token',
+          access_token: ebayAccessTokenInput.trim(),
+          refresh_token: ebayRefreshTokenInput.trim() || undefined,
+          ebay_username: ebayUsernameInput.trim() || 'eBay_Buyer',
+          marketplace: ebayMarketplaceInput,
         },
       });
-    } catch {
-      // Fallback to local session persistence if edge function isn't deployed yet
-    }
 
-    setEbayConnected(true);
-    setEbayUsername(cleanHandle);
-    localStorage.setItem("spottherep_ebay_connected", "true");
-    localStorage.setItem("spottherep_ebay_user", cleanHandle);
-    if (ebayTokenInput.trim()) {
-      localStorage.setItem("spottherep_ebay_token", ebayTokenInput.trim());
-    }
-    setEbayStatusMsg(
-      `Connected to eBay as @${cleanHandle}. Watchlist, active bids, and offers are synced.`
-    );
-    setEbaySyncing(false);
-    setTimeout(() => setEbayDrawerOpen(false), 900);
-  };
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
 
-  const handleDisconnectEbay = () => {
-    setEbayConnected(false);
-    setEbayUsername("");
-    localStorage.removeItem("spottherep_ebay_connected");
-    localStorage.removeItem("spottherep_ebay_user");
-    localStorage.removeItem("spottherep_ebay_token");
-    setEbayStatusMsg("Disconnected eBay account.");
-  };
+      const linked: EbayConnection = {
+        ebay_username: data?.connection?.ebay_username || ebayUsernameInput.trim() || 'eBay_Buyer',
+        marketplace: data?.connection?.marketplace || ebayMarketplaceInput,
+        updated_at: new Date().toISOString(),
+      };
 
-  const handleGenerateSellerSeal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!studioItemName.trim()) return;
-    const randomNum = Math.floor(1000 + Math.random() * 9000);
-    const newCaseId = `STR-2026-${randomNum}`;
-    const verifyUrl = `https://spottherep.app/verify/${newCaseId}`;
-    try {
-      const qrUrl = await QRCode.toDataURL(verifyUrl, {
-        width: 320,
-        margin: 2,
-        color: {
-          dark: "#090d16",
-          light: "#ffffff",
-        },
+      setEbayConnection(linked);
+      setEbayAccessTokenInput('');
+      setEbayRefreshTokenInput('');
+      setEbayLinkStatus({
+        type: 'success',
+        message: `Connected to ${linked.ebay_username} (${linked.marketplace}).`,
       });
-      setStudioQrDataUrl(qrUrl);
-    } catch {
-      setStudioQrDataUrl(null);
+
+      setTimeout(() => {
+        setEbayModalOpen(false);
+        setEbayLinkStatus(null);
+      }, 1100);
+    } catch (err: any) {
+      setEbayLinkStatus({
+        type: 'error',
+        message: err?.message || 'Failed to link eBay account. Verify token validity and Edge Function deployment.',
+      });
+    } finally {
+      setEbayLinking(false);
     }
-    setStudioCaseId(newCaseId);
-    setStudioGenerated(true);
   };
 
-  const handleDownloadQrPng = () => {
-    if (!studioQrDataUrl) return;
-    const a = document.createElement("a");
-    a.href = studioQrDataUrl;
-    a.download = `${studioCaseId}-Seller-QR-Certificate.png`;
-    a.click();
+  const handleDisconnectEbay = async () => {
+    if (!session?.user) return;
+    await supabase.from('ebay_connections').delete().eq('user_id', session.user.id);
+    setEbayConnection(null);
+    setEbayModalOpen(false);
   };
 
-  const navItems: { id: ActiveTab; label: string; shortLabel: string; icon: React.ElementType }[] = [
-    { id: "scanner", label: "Authenticate & Shop eBay", shortLabel: "eBay & Scan", icon: Search },
-    { id: "vault", label: `My Vault (${vaultItems.length})`, shortLabel: `Vault (${vaultItems.length})`, icon: Bookmark },
-    { id: "sites", label: "Verified Marketplaces", shortLabel: "Marketplaces", icon: Globe },
-    { id: "studio", label: "Seller QR Studio", shortLabel: "Studio", icon: Wrench },
-  ];
+  const handleSaveToVault = (report: ForensicResult, meta?: { title?: string; url?: string; image?: string }) => {
+    const newEntry: VaultItem = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      created_at: new Date().toISOString(),
+      item_title: meta?.title || report.identifiedItem || 'Audited Item',
+      item_url: meta?.url,
+      image_url: meta?.image,
+      listing_price_gbp: report.priceAnalysis?.listingPriceGBP,
+      report,
+    };
+
+    const updated = [newEntry, ...vaultItems];
+    setVaultItems(updated);
+    localStorage.setItem('spottherep_vault_v2', JSON.stringify(updated));
+  };
+
+  const handleDeleteVaultItem = (id: string) => {
+    const updated = vaultItems.filter((item) => item.id !== id);
+    setVaultItems(updated);
+    localStorage.setItem('spottherep_vault_v2', JSON.stringify(updated));
+    if (selectedVaultReport && vaultItems.find((v) => v.id === id)?.report === selectedVaultReport) {
+      setSelectedVaultReport(null);
+    }
+  };
+
+  const verificationUrl = `${window.location.origin}/?verify=${encodeURIComponent(qrAuditId)}&item=${encodeURIComponent(
+    qrTitle || 'Verified Listing'
+  )}`;
+  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=10&color=090d16&bgcolor=ffffff&data=${encodeURIComponent(
+    verificationUrl
+  )}`;
+
+  const handleCopyQrUrl = () => {
+    navigator.clipboard.writeText(verificationUrl);
+    setCopiedQrLink(true);
+    setTimeout(() => setCopiedQrLink(false), 2000);
+  };
 
   return (
-    <div className="min-h-screen bg-[#f1f5f9] text-[#090d16] flex flex-col pb-20 md:pb-10 overflow-x-hidden">
-      {/* Top Widescreen Header */}
-      <header className="sticky top-0 z-30 bg-[#ffffff] border-b border-slate-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex items-center justify-between gap-3">
-          {/* Brand Logo */}
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedVaultReport(null);
-              setActiveTab("scanner");
-            }}
-            className="flex items-center gap-2.5 text-left cursor-pointer shrink-0 group"
-          >
-            <div className="w-9 h-9 rounded-xl bg-[#1d4ed8] text-[#ffffff] flex items-center justify-center shadow-sm group-hover:bg-blue-800 transition-colors">
-              <ShieldCheck className="w-5 h-5 stroke-[2.5]" />
+    <div className="min-h-screen bg-[#f1f5f9] text-[#090d16] flex flex-col font-sans antialiased">
+      <header className="sticky top-0 z-40 bg-[#ffffff] border-b-2 border-[#cbd5e1] shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-[#1d4ed8] flex items-center justify-center text-[#ffffff] shadow-sm">
+              <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
-              <div className="text-lg sm:text-xl font-black tracking-tight text-[#090d16] leading-none">
-                SpotThe<span className="text-[#1d4ed8]">Rep</span>
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-extrabold tracking-tight text-[#090d16]">
+                  SpotTheRep
+                </span>
+                <span className="hidden sm:inline-block text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe]">
+                  Global Forensics
+                </span>
               </div>
-              <span className="hidden sm:block text-[10px] font-bold uppercase tracking-wider text-slate-500 mt-0.5">
-                eBay Forensic Authenticator
-              </span>
-            </div>
-          </button>
-
-          {/* Desktop Primary Nav */}
-          <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-1.5">
-            {navItems.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedVaultReport(null);
-                    setActiveTab(tab.id);
-                  }}
-                  style={{
-                    backgroundColor: active ? "#1d4ed8" : "#ffffff",
-                    color: active ? "#ffffff" : "#090d16",
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    active
-                      ? "shadow-sm"
-                      : "hover:bg-[#f1f5f9] border border-transparent hover:border-slate-200"
-                  }`}
-                >
-                  <Icon className="w-4 h-4 stroke-[2.25]" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Right Status & eBay Sync Controls */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setEbayDrawerOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border transition-colors cursor-pointer ${
-                ebayConnected
-                  ? "bg-emerald-50 text-emerald-950 border-emerald-300 hover:bg-emerald-100"
-                  : "bg-[#f1f5f9] text-[#090d16] border-slate-300 hover:bg-slate-200"
-              }`}
-            >
-              <Link2 className="w-3.5 h-3.5 text-[#1d4ed8]" />
-              <span className="max-w-[110px] sm:max-w-[160px] truncate">
-                {ebayConnected ? `@${ebayUsername}` : "Connect eBay"}
-              </span>
-            </button>
-
-            <span className="hidden sm:inline-flex px-3 py-1.5 rounded-full bg-[#090d16] text-[#ffffff] text-[11px] font-extrabold tracking-wide whitespace-nowrap">
-              {scansRemaining}/3 Free Scans
-            </span>
-
-            <div
-              title={
-                hasApiKey
-                  ? "Gemini 2.5 AI Engine Ready"
-                  : "Missing VITE_GEMINI_API_KEY"
-              }
-              className={`p-2 rounded-xl border ${
-                hasApiKey
-                  ? "bg-emerald-50 text-emerald-900 border-emerald-200"
-                  : "bg-amber-50 text-amber-900 border-amber-200"
-              }`}
-            >
-              <KeyRound className="w-4 h-4 stroke-[2.25]" />
+              <p className="text-xs text-[#334155] hidden md:block">
+                AI Counterfeit &amp; Authenticity Verification Across All Categories
+              </p>
             </div>
           </div>
+
+          <nav className="hidden md:flex items-center gap-1.5 bg-[#f1f5f9] p-1 rounded-xl border border-[#cbd5e1]">
+            <button
+              type="button"
+              onClick={() => setActiveTab('scanner')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-colors ${
+                activeTab === 'scanner'
+                  ? 'bg-[#1d4ed8] text-[#ffffff] shadow-sm'
+                  : 'text-[#090d16] hover:bg-[#e2e8f0]'
+              }`}
+            >
+              <Search className="w-4 h-4" />
+              Live Scanner
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('vault')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-colors ${
+                activeTab === 'vault'
+                  ? 'bg-[#1d4ed8] text-[#ffffff] shadow-sm'
+                  : 'text-[#090d16] hover:bg-[#e2e8f0]'
+              }`}
+            >
+              <Archive className="w-4 h-4" />
+              My Vault
+              {vaultItems.length > 0 && (
+                <span
+                  className={`text-xs px-1.5 py-0.5 rounded-full font-extrabold ${
+                    activeTab === 'vault'
+                      ? 'bg-[#ffffff] text-[#1d4ed8]'
+                      : 'bg-[#090d16] text-[#ffffff]'
+                  }`}
+                >
+                  {vaultItems.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('qr')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-colors ${
+                activeTab === 'qr'
+                  ? 'bg-[#1d4ed8] text-[#ffffff] shadow-sm'
+                  : 'text-[#090d16] hover:bg-[#e2e8f0]'
+              }`}
+            >
+              <QrCode className="w-4 h-4" />
+              Seller QR Studio
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-2">
+            <div className="relative flex items-center">
+              <Globe className="w-4 h-4 text-[#334155] absolute left-2.5 pointer-events-none" />
+              <select
+                aria-label="Select display currency"
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                className="pl-8 pr-3 py-2 text-xs sm:text-sm font-bold bg-[#ffffff] text-[#090d16] border-2 border-[#cbd5e1] rounded-lg hover:border-[#1d4ed8] focus:outline-none focus:border-[#1d4ed8]"
+              >
+                {SUPPORTED_CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} ({c.symbol})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!session) {
+                  setAuthModalOpen(true);
+                } else {
+                  setEbayModalOpen(true);
+                }
+              }}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border-2 transition-colors ${
+                ebayConnection
+                  ? 'bg-[#ecfdf5] text-[#065f46] border-[#059669] hover:bg-[#d1fae5]'
+                  : 'bg-[#ffffff] text-[#090d16] border-[#090d16] hover:bg-[#f1f5f9]'
+              }`}
+            >
+              {ebayConnection ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
+                  <span className="hidden sm:inline max-w-[110px] truncate">
+                    {ebayConnection.ebay_username}
+                  </span>
+                  <span className="sm:hidden">Linked</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Link eBay</span>
+                  <span className="sm:hidden">eBay</span>
+                </>
+              )}
+            </button>
+
+            {session ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={`Signed in as ${session.user?.email}`}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-[#f1f5f9] text-[#090d16] border-2 border-[#cbd5e1] hover:border-[#090d16]"
+              >
+                <LogOut className="w-4 h-4" />
+                <span className="hidden lg:inline">Sign Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold bg-[#1d4ed8] text-[#ffffff] hover:bg-[#1e40af] shadow-sm"
+              >
+                <User className="w-4 h-4" />
+                <span>Sign In</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="md:hidden border-t border-[#e2e8f0] bg-[#ffffff] px-3 py-2 grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('scanner')}
+            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold ${
+              activeTab === 'scanner'
+                ? 'bg-[#1d4ed8] text-[#ffffff]'
+                : 'bg-[#f1f5f9] text-[#090d16]'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            Scanner
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('vault')}
+            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold ${
+              activeTab === 'vault'
+                ? 'bg-[#1d4ed8] text-[#ffffff]'
+                : 'bg-[#f1f5f9] text-[#090d16]'
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5" />
+            Vault ({vaultItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('qr')}
+            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold ${
+              activeTab === 'qr'
+                ? 'bg-[#1d4ed8] text-[#ffffff]'
+                : 'bg-[#f1f5f9] text-[#090d16]'
+            }`}
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            QR Studio
+          </button>
         </div>
       </header>
 
-      {/* Main Content Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-5 space-y-5">
-        {activeTab === "scanner" && (
-          <>
-            {/* Compact Hero Value Proposition */}
-            <section className="bg-[#ffffff] border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div className="space-y-1.5 max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-[#1d4ed8] text-[11px] font-extrabold uppercase tracking-wider">
-                    <Sparkles className="w-3.5 h-3.5" /> AI Counterfeit Detection &amp; 2-Way eBay Buyer Suite
-                  </div>
-                  <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#090d16]">
-                    Verify Before You Bid on <span className="text-[#1d4ed8]">eBay Clothing &amp; Luxury</span>
-                  </h1>
-                  <p className="text-xs sm:text-sm font-medium text-slate-700 leading-relaxed">
-                    Browse live eBay clothing, footwear, watches, and bags with instant forensic authentication scores (0–1000), upload up to 20 listing photos, or batch-audit your synced eBay Watchlist before placing a bid or offer.
-                  </p>
-                </div>
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {activeTab === 'scanner' && (
+          <ScannerTab
+            currency={currency}
+            ebayConnected={Boolean(ebayConnection)}
+            ebayUsername={ebayConnection?.ebay_username}
+            ebayMarketplace={ebayConnection?.marketplace}
+            onOpenLinkEbay={() => {
+              if (!session) setAuthModalOpen(true);
+              else setEbayModalOpen(true);
+            }}
+            onSaveReportToVault={handleSaveToVault}
+          />
+        )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 lg:max-w-xl shrink-0">
-                  <div className="p-3 rounded-xl bg-[#f1f5f9] border border-slate-200">
-                    <p className="text-[11px] font-extrabold text-[#1d4ed8] uppercase">1. Single Audit</p>
-                    <p className="text-xs font-semibold text-slate-800 mt-0.5">
-                      Inspect any eBay URL or up to 20 macro photos.
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#f1f5f9] border border-slate-200">
-                    <p className="text-[11px] font-extrabold text-[#1d4ed8] uppercase">2. Batch Compare</p>
-                    <p className="text-xs font-semibold text-slate-800 mt-0.5">
-                      Select multiple listings to compare authenticity side by side.
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#f1f5f9] border border-slate-200">
-                    <p className="text-[11px] font-extrabold text-[#1d4ed8] uppercase">3. Bid &amp; Offer</p>
-                    <p className="text-xs font-semibold text-slate-800 mt-0.5">
-                      Sync your eBay account to watch, bid, or send Best Offers.
-                    </p>
-                  </div>
-                </div>
+        {activeTab === 'vault' && (
+          <div className="space-y-6">
+            <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-extrabold text-[#090d16]">
+                  My Forensic Vault
+                </h1>
+                <p className="text-sm text-[#334155] mt-1">
+                  Saved authenticity certificates, price intelligence benchmarks, and dispute evidence packs.
+                </p>
               </div>
-            </section>
-
-            <ScannerTab
-              scansRemaining={scansRemaining}
-              onDecrementScan={handleDecrementScan}
-              ebayConnected={ebayConnected}
-              ebayUsername={ebayUsername}
-              onOpenEbayConnect={() => setEbayDrawerOpen(true)}
-            />
-          </>
-        )}
-
-        {activeTab === "sites" && (
-          <section className="max-w-4xl mx-auto space-y-4">
-            <div className="bg-[#ffffff] border border-slate-200 rounded-2xl p-5 shadow-sm">
-              <h2 className="text-lg font-black text-[#090d16]">
-                Global Verified Marketplaces
-              </h2>
-              <p className="text-xs sm:text-sm font-medium text-slate-700 mt-1">
-                Trusted platforms offering physical authentication hubs and buyer escrow protection.
-              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('scanner')}
+                className="px-4 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-bold text-sm hover:bg-[#1e40af] self-start sm:self-auto"
+              >
+                + Audit New Item
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {VERIFIED_MARKETPLACES.map((site) => (
-                <div
-                  key={site.name}
-                  className="bg-[#ffffff] border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] text-[11px] font-extrabold">
-                      {site.category}
-                    </span>
-                    <h3 className="text-base font-extrabold text-[#090d16]">
-                      {site.name}
-                    </h3>
-                    <p className="text-xs font-medium text-slate-700 leading-relaxed">
-                      {site.protection}
-                    </p>
-                  </div>
-                  <a
-                    href={site.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                    className="self-start px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-blue-800 transition-colors"
-                  >
-                    Visit Marketplace <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {activeTab === "vault" && (
-          <section className="max-w-4xl mx-auto space-y-4">
-            {selectedVaultReport ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between bg-[#ffffff] border border-slate-200 rounded-2xl px-4 py-3 shadow-sm">
+            {selectedVaultReport && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#090d16]">
+                    Viewing Saved Forensic Dossier
+                  </span>
                   <button
                     type="button"
                     onClick={() => setSelectedVaultReport(null)}
-                    className="px-3.5 py-1.5 rounded-xl bg-[#f1f5f9] hover:bg-slate-200 text-[#090d16] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                    className="text-sm font-bold text-[#1d4ed8] hover:underline"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" /> Back to Vault
+                    Close Dossier
                   </button>
-                  <span className="text-xs font-extrabold text-[#090d16]">
-                    Case #{selectedVaultReport.caseId}
-                  </span>
                 </div>
                 <ForensicReportCard
                   report={selectedVaultReport}
-                  currencyCode={selectedVaultReport.currency}
-                  onReset={() => {
-                    setSelectedVaultReport(null);
-                    setActiveTab("scanner");
-                  }}
+                  currency={currency}
                 />
               </div>
-            ) : (
-              <>
-                <div className="bg-[#ffffff] border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
-                  <div>
-                    <h2 className="text-lg font-black text-[#090d16]">
-                      My Forensic Vault &amp; Certificates
-                    </h2>
-                    <p className="text-xs sm:text-sm font-medium text-slate-700 mt-0.5">
-                      Every completed photo scan and batch audit is saved here for dispute evidence or resale proof.
-                    </p>
-                  </div>
-                  <span className="px-3 py-1 rounded-full bg-[#090d16] text-[#ffffff] text-xs font-extrabold">
-                    {vaultItems.length} Saved
-                  </span>
-                </div>
-
-                {vaultItems.length === 0 ? (
-                  <div className="bg-[#ffffff] border border-slate-200 rounded-2xl p-10 text-center space-y-3 shadow-sm">
-                    <Award className="w-10 h-10 text-[#1d4ed8] mx-auto" />
-                    <p className="text-base font-extrabold text-[#090d16]">
-                      No saved forensic reports yet
-                    </p>
-                    <p className="text-xs font-medium text-slate-600 max-w-md mx-auto">
-                      Upload photos of a listing or audit any eBay item to generate a permanent forensic certificate.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("scanner")}
-                      style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                      className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer"
-                    >
-                      Start New Scan
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {vaultItems.map((item, idx) => {
-                      const isRep = item.verdict === "REPLICA";
-                      const isAuth = item.verdict === "AUTHENTIC";
-                      const itemCurrency = item.currency || "GBP";
-                      const fmvAmount =
-                        typeof item.fairMarketValueLocal === "number"
-                          ? item.fairMarketValueLocal
-                          : item.fairMarketValueGBP;
-                      const formattedFmv = formatMoney(fmvAmount, itemCurrency);
-
-                      return (
-                        <div
-                          key={item.caseId || idx}
-                          className="bg-[#ffffff] border border-slate-200 rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3 hover:border-slate-300 transition-colors"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setSelectedVaultReport(item)}
-                            className="flex-1 text-left cursor-pointer min-w-0"
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
-                                  isRep
-                                    ? "bg-rose-100 text-rose-900"
-                                    : isAuth
-                                    ? "bg-emerald-100 text-emerald-900"
-                                    : "bg-amber-100 text-amber-900"
-                                }`}
-                              >
-                                {item.verdict} • {item.confidenceScore}%
-                              </span>
-                              <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8]">
-                                Score {item.authenticityScore}/1000
-                              </span>
-                              {formattedFmv && (
-                                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#f1f5f9] text-slate-800">
-                                  FMV {formattedFmv}
-                                </span>
-                              )}
-                            </div>
-                            <h3 className="text-sm font-extrabold text-[#090d16] mt-1.5 truncate">
-                              {item.identifiedItemName}
-                            </h3>
-                            <p className="text-xs font-medium text-slate-600">
-                              Case #{item.caseId} • {itemCurrency} • Tap to inspect full report
-                            </p>
-                          </button>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedVaultReport(item)}
-                              aria-label="Open report"
-                              style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                              className="p-2.5 rounded-xl cursor-pointer hover:bg-blue-800"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteVaultItem(item.caseId)}
-                              aria-label="Remove from vault"
-                              className="p-2.5 rounded-xl bg-[#f1f5f9] text-rose-700 hover:bg-rose-50 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
             )}
-          </section>
+
+            {vaultItems.length === 0 ? (
+              <div className="bg-[#ffffff] border-2 border-dashed border-[#94a3b8] rounded-2xl p-12 text-center">
+                <Archive className="w-12 h-12 text-[#475569] mx-auto mb-3" />
+                <h2 className="text-lg font-extrabold text-[#090d16]">
+                  Your Vault is Empty
+                </h2>
+                <p className="text-sm text-[#334155] max-w-md mx-auto mt-1 mb-5">
+                  Run a forensic scan on any eBay listing, product URL, or uploaded photo and save the dossier here for buyer protection records.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scanner')}
+                  className="px-5 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-bold text-sm hover:bg-[#1e40af]"
+                >
+                  Open Live Scanner
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {vaultItems.map((item) => {
+                  const score = item.report.authenticityScore ?? 0;
+                  const isAuthentic = score >= 750;
+                  const isCaution = score >= 450 && score < 750;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-[#1d4ed8] transition-colors"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={`text-xs font-extrabold px-2.5 py-1 rounded-full border ${
+                              isAuthentic
+                                ? 'bg-[#ecfdf5] text-[#065f46] border-[#059669]'
+                                : isCaution
+                                ? 'bg-[#fffbeb] text-[#92400e] border-[#d97706]'
+                                : 'bg-[#fef2f2] text-[#991b1b] border-[#dc2626]'
+                            }`}
+                          >
+                            {item.report.verdict} • {score}/1000
+                          </span>
+                          <span className="text-xs font-semibold text-[#475569]">
+                            {new Date(item.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+
+                        <h3 className="font-extrabold text-base text-[#090d16] line-clamp-2">
+                          {item.item_title}
+                        </h3>
+
+                        {typeof item.listing_price_gbp === 'number' && (
+                          <p className="text-sm font-bold text-[#334155]">
+                            Audited Price: {formatMoney(item.listing_price_gbp, currency)}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-3 border-t border-[#e2e8f0]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVaultReport(item.report)}
+                          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Open Dossier
+                        </button>
+                        {item.item_url && (
+                          <a
+                            href={item.item_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="Open original listing"
+                            className="p-2 rounded-lg border-2 border-[#cbd5e1] text-[#090d16] hover:border-[#090d16]"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteVaultItem(item.id)}
+                          aria-label="Delete saved report"
+                          className="p-2 rounded-lg border-2 border-[#cbd5e1] text-[#991b1b] hover:bg-[#fef2f2] hover:border-[#dc2626]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
 
-        {activeTab === "studio" && (
-          <section className="max-w-2xl mx-auto bg-[#ffffff] border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-blue-50 text-[#1d4ed8]">
-                <QrCode className="w-5 h-5" />
-              </div>
+        {activeTab === 'qr' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 space-y-5">
               <div>
-                <h2 className="text-base font-black text-[#090d16]">
-                  Seller Studio — Scannable QR Verification Seal
-                </h2>
-                <p className="text-xs font-medium text-slate-600">
-                  Attach a verifiable SpotTheRep QR seal as the last photo on your eBay listing to boost buyer trust.
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#1d4ed8]">
+                  Seller Trust &amp; Anti-Switch Protection
+                </span>
+                <h1 className="text-2xl font-extrabold text-[#090d16] mt-1">
+                  Seller Verification QR Studio
+                </h1>
+                <p className="text-sm text-[#334155] mt-1">
+                  Generate a high-contrast tamper-evident QR badge to include in your listing photos or packing slip so buyers can verify your SpotTheRep audit ID before purchasing.
                 </p>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-bold text-[#090d16] mb-1.5">
+                    Item Title / Model Name
+                  </label>
+                  <input
+                    type="text"
+                    value={qrTitle}
+                    onChange={(e) => setQrTitle(e.target.value)}
+                    placeholder="e.g., Leica M6 TTL 0.72 Chrome Body or 1999 Charizard Holo"
+                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] font-medium focus:outline-none focus:border-[#1d4ed8]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-bold text-[#090d16] mb-1.5">
+                      Serial / SKU / Cert Number (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={qrSerial}
+                      onChange={(e) => setQrSerial(e.target.value)}
+                      placeholder="e.g., SN-2498104"
+                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] font-medium focus:outline-none focus:border-[#1d4ed8]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold text-[#090d16] mb-1.5">
+                      SpotTheRep Audit Reference ID
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={qrAuditId}
+                        onChange={(e) => setQrAuditId(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] bg-[#f8fafc] text-[#090d16] font-mono font-bold focus:outline-none focus:border-[#1d4ed8]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQrAuditId(`STR-${Math.floor(100000 + Math.random() * 900000)}`)
+                        }
+                        title="Generate new ID"
+                        className="px-3 rounded-xl border-2 border-[#cbd5e1] hover:border-[#090d16] text-[#090d16]"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-[#090d16] mb-1.5">
+                    eBay Listing URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={qrListingUrl}
+                    onChange={(e) => setQrListingUrl(e.target.value)}
+                    placeholder="https://www.ebay.com/itm/..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] font-medium focus:outline-none focus:border-[#1d4ed8]"
+                  />
+                </div>
               </div>
             </div>
 
-            <form onSubmit={handleGenerateSellerSeal} className="space-y-3">
-              <input
-                type="text"
-                value={studioItemName}
-                onChange={(e) => setStudioItemName(e.target.value)}
-                placeholder="Enter exact listing title (e.g. Stone Island Ghost Overshirt Navy Large)"
-                className="w-full px-4 py-3 rounded-xl bg-[#ffffff] text-[#090d16] placeholder-slate-400 font-semibold text-sm border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#1d4ed8]"
-              />
-              <button
-                type="submit"
-                style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                className="w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer hover:bg-blue-800"
-              >
-                Generate Seller QR Certificate
-              </button>
-            </form>
-
-            {studioGenerated && (
-              <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-3">
-                <CheckCircle2 className="w-8 h-8 text-emerald-700 mx-auto" />
-                <p className="text-xs font-extrabold uppercase tracking-widest text-emerald-900">
-                  Official Seller Verification Seal
-                </p>
-                <p className="text-base font-extrabold text-[#090d16]">
-                  {studioItemName}
-                </p>
-                {studioQrDataUrl && (
-                  <img
-                    src={studioQrDataUrl}
-                    alt={`QR Verification Code for ${studioCaseId}`}
-                    className="w-40 h-40 mx-auto rounded-xl border border-slate-300 bg-[#ffffff] p-2"
-                  />
-                )}
-                <p className="text-sm font-extrabold text-[#1d4ed8]">
-                  Case #{studioCaseId}
-                </p>
-                {studioQrDataUrl && (
-                  <button
-                    type="button"
-                    onClick={handleDownloadQrPng}
-                    style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                    className="w-full py-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    Download QR Certificate (PNG)
-                  </button>
+            <div className="lg:col-span-5 bg-[#ffffff] border-2 border-[#090d16] rounded-2xl p-6 flex flex-col items-center justify-between text-center shadow-sm">
+              <div className="w-full border-b-2 border-[#e2e8f0] pb-3">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1d4ed8] text-[#ffffff] text-xs font-extrabold uppercase tracking-wider">
+                  <ShieldCheck className="w-4 h-4" />
+                  SpotTheRep Verified Tag
+                </div>
+                <h2 className="text-lg font-extrabold text-[#090d16] mt-2 line-clamp-1">
+                  {qrTitle || 'Unassigned Listing Item'}
+                </h2>
+                {qrSerial && (
+                  <p className="text-xs font-mono font-bold text-[#334155] mt-0.5">
+                    ID / Serial: {qrSerial}
+                  </p>
                 )}
               </div>
-            )}
-          </section>
+
+              <div className="my-5 p-4 bg-[#ffffff] border-2 border-[#090d16] rounded-2xl">
+                <img
+                  src={qrImageUrl}
+                  alt="SpotTheRep Verification QR Code"
+                  className="w-48 h-48 mx-auto"
+                />
+                <p className="mt-2 font-mono text-xs font-extrabold text-[#090d16]">
+                  {qrAuditId}
+                </p>
+              </div>
+
+              <div className="w-full space-y-2">
+                <button
+                  type="button"
+                  onClick={handleCopyQrUrl}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-bold text-sm hover:bg-[#1e40af]"
+                >
+                  {copiedQrLink ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      Verification Link Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      Copy Buyer Verification Link
+                    </>
+                  )}
+                </button>
+                <p className="text-xs text-[#475569]">
+                  Scan with any smartphone camera to inspect the linked forensic audit record.
+                </p>
+              </div>
+            </div>
+          </div>
         )}
       </main>
 
-      {/* Mobile Bottom Navigation */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#ffffff] border-t border-slate-200 px-2 py-1.5 shadow-lg"
-      >
-        <div className="grid grid-cols-4 gap-1">
-          {navItems.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setSelectedVaultReport(null);
-                  setActiveTab(tab.id);
-                }}
-                style={{
-                  backgroundColor: active ? "#1d4ed8" : "#ffffff",
-                  color: active ? "#ffffff" : "#090d16",
-                }}
-                className="py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition-colors cursor-pointer"
-              >
-                <Icon className="w-4 h-4 stroke-[2.25]" />
-                <span className="truncate max-w-full">{tab.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* Slide-Over 2-Way eBay Account Sync Drawer */}
-      {ebayDrawerOpen && (
+      {ebayModalOpen && (
         <div
+          className="fixed inset-0 z-50 bg-[#090d16]/70 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Connect eBay Account"
-          className="fixed inset-0 z-50 bg-[#090d16]/50 backdrop-blur-xs flex justify-end"
+          aria-labelledby="ebay-modal-title"
         >
-          <div className="w-full max-w-md bg-[#ffffff] text-[#090d16] h-full flex flex-col shadow-2xl border-l border-slate-200">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-              <div className="flex items-center gap-2">
-                <Link2 className="w-5 h-5 text-[#1d4ed8]" />
-                <h2 className="text-base font-black">2-Way eBay Account Sync</h2>
+          <div className="bg-[#ffffff] border-2 border-[#090d16] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="ebay-modal-title" className="text-xl font-extrabold text-[#090d16]">
+                  Link Your eBay Account
+                </h2>
+                <p className="text-sm text-[#334155] mt-1">
+                  Connect your eBay OAuth User Token to sync your Watchlist, Active Bids, Offers, and Purchases for instant 1-click forensic auditing and proxy bidding.
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setEbayDrawerOpen(false)}
-                aria-label="Close eBay Sync Drawer"
-                className="p-1.5 rounded-lg hover:bg-[#f1f5f9]"
+                onClick={() => setEbayModalOpen(false)}
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-[#090d16] hover:bg-[#f1f5f9]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 space-y-1.5">
-                <p className="text-xs font-extrabold text-[#1d4ed8] uppercase">
-                  How 2-Way eBay Sync Works
-                </p>
-                <p className="text-xs font-medium text-slate-800 leading-relaxed">
-                  Link your eBay buyer account to automatically import your active <strong>Watchlist</strong>, <strong>Bids &amp; Offers</strong>, and <strong>Purchase History</strong> for forensic authenticity checks—and submit bids or Best Offers directly from SpotTheRep.
-                </p>
-              </div>
-
-              {ebayStatusMsg && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
-                  {ebayStatusMsg}
+            {ebayConnection && (
+              <div className="p-3.5 rounded-xl bg-[#ecfdf5] border-2 border-[#059669] flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold uppercase text-[#065f46]">
+                    Currently Linked
+                  </p>
+                  <p className="text-sm font-extrabold text-[#090d16]">
+                    {ebayConnection.ebay_username} ({ebayConnection.marketplace})
+                  </p>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={handleDisconnectEbay}
+                  className="px-3 py-1.5 rounded-lg bg-[#ffffff] border border-[#dc2626] text-[#991b1b] text-xs font-bold hover:bg-[#fef2f2]"
+                >
+                  Disconnect
+                </button>
+              </div>
+            )}
 
-              <form onSubmit={handleConnectEbay} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-extrabold text-[#090d16]">
-                    eBay Username / Buyer Handle
+            <form onSubmit={handleConnectEbay} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                    eBay Username
                   </label>
                   <input
                     type="text"
                     required
-                    value={ebayHandleInput}
-                    onChange={(e) => setEbayHandleInput(e.target.value)}
-                    placeholder="e.g. london_collector_uk"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1d4ed8]"
+                    value={ebayUsernameInput}
+                    onChange={(e) => setEbayUsernameInput(e.target.value)}
+                    placeholder="your_ebay_id"
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
                   />
                 </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-extrabold text-[#090d16]">
-                    eBay OAuth User Access Token (Optional for Live API Sync)
+                <div>
+                  <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                    Primary Marketplace
                   </label>
-                  <input
-                    type="password"
-                    value={ebayTokenInput}
-                    onChange={(e) => setEbayTokenInput(e.target.value)}
-                    placeholder="v^1.1#i^1#p^3#r^1..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1d4ed8]"
-                  />
-                  <p className="text-[11px] font-medium text-slate-500">
-                    Leave blank to enable interactive Watchlist, Bidding &amp; Best Offer sandbox sync immediately.
-                  </p>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={ebaySyncing}
-                  style={{ backgroundColor: "#1d4ed8", color: "#ffffff" }}
-                  className="w-full py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer hover:bg-blue-800 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-4 h-4 ${ebaySyncing ? "animate-spin" : ""}`} />
-                  {ebaySyncing ? "Syncing eBay Account..." : ebayConnected ? "Re-Sync eBay Account" : "Connect & Sync eBay Account"}
-                </button>
-              </form>
-
-              {ebayConnected && (
-                <div className="pt-4 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={handleDisconnectEbay}
-                    className="w-full py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs font-extrabold hover:bg-rose-100 cursor-pointer"
+                  <select
+                    value={ebayMarketplaceInput}
+                    onChange={(e) => setEbayMarketplaceInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#ffffff] focus:outline-none focus:border-[#1d4ed8]"
                   >
-                    Disconnect eBay Account
-                  </button>
+                    {EBAY_MARKETPLACES.map((mp) => (
+                      <option key={mp.id} value={mp.id}>
+                        {mp.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  eBay OAuth User Access Token *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={ebayAccessTokenInput}
+                  onChange={(e) => setEbayAccessTokenInput(e.target.value)}
+                  placeholder="v^1.1#i^1#..."
+                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Refresh Token (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={ebayRefreshTokenInput}
+                  onChange={(e) => setEbayRefreshTokenInput(e.target.value)}
+                  placeholder="v^1.1#i^1#r^1..."
+                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                />
+              </div>
+
+              {ebayLinkStatus && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                    ebayLinkStatus.type === 'success'
+                      ? 'bg-[#ecfdf5] text-[#065f46] border-[#059669]'
+                      : 'bg-[#fef2f2] text-[#991b1b] border-[#dc2626]'
+                  }`}
+                >
+                  {ebayLinkStatus.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{ebayLinkStatus.message}</span>
                 </div>
               )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEbayModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] hover:bg-[#f1f5f9]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={ebayLinking}
+                  className="px-5 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-bold hover:bg-[#1e40af] disabled:opacity-60"
+                >
+                  {ebayLinking ? 'Connecting...' : 'Save & Link eBay Account'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {authModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#090d16]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="auth-modal-title"
+        >
+          <div className="bg-[#ffffff] border-2 border-[#090d16] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-[#1d4ed8]">
+                  <Lock className="w-3.5 h-3.5" />
+                  SpotTheRep Account
+                </div>
+                <h2 id="auth-modal-title" className="text-xl font-extrabold text-[#090d16] mt-1">
+                  {authMode === 'signin' ? 'Sign In to Your Account' : 'Create a Free Account'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                aria-label="Close authentication modal"
+                className="p-1.5 rounded-lg text-[#090d16] hover:bg-[#f1f5f9]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="buyer@example.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                />
+              </div>
+
+              {authError && (
+                <div className="p-3 rounded-xl bg-[#fef2f2] border border-[#dc2626] text-xs font-bold text-[#991b1b]">
+                  {authError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-bold text-sm hover:bg-[#1e40af] disabled:opacity-60"
+              >
+                {authLoading
+                  ? 'Please wait...'
+                  : authMode === 'signin'
+                  ? 'Sign In'
+                  : 'Create Account'}
+              </button>
+            </form>
+
+            <div className="text-center pt-2 border-t border-[#e2e8f0]">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                  setAuthError(null);
+                }}
+                className="text-xs font-bold text-[#1d4ed8] hover:underline"
+              >
+                {authMode === 'signin'
+                  ? "Don't have an account? Sign up"
+                  : 'Already have an account? Sign in'}
+              </button>
             </div>
           </div>
         </div>
@@ -733,5 +989,3 @@ export function App() {
     </div>
   );
 }
-
-export default App;
