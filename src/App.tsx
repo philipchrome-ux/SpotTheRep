@@ -26,6 +26,11 @@ import {
   ForensicResult,
   formatMoney,
 } from './lib/gemini';
+import {
+  fetchVaultAudits,
+  saveAuditToVault,
+  deleteAuditFromVault,
+} from './lib/vaultSync';
 import ScannerTab from './components/ScannerTab';
 import ForensicReportCard from './components/ForensicReportCard';
 
@@ -91,11 +96,50 @@ export default function App() {
   const [qrAuditId, setQrAuditId] = useState(() => `STR-${Math.floor(100000 + Math.random() * 900000)}`);
   const [copiedQrLink, setCopiedQrLink] = useState(false);
 
+  const loadLocalVault = () => {
+    const savedVault = localStorage.getItem('spottherep_vault_v2');
+    if (savedVault) {
+      try {
+        setVaultItems(JSON.parse(savedVault));
+      } catch {
+        setVaultItems([]);
+      }
+    }
+  };
+
+  const loadCloudVault = async () => {
+    try {
+      const rows = await fetchVaultAudits();
+      if (Array.isArray(rows)) {
+        const mapped: VaultItem[] = rows.map((row: any) => ({
+          id: String(row.id),
+          created_at: row.created_at || new Date().toISOString(),
+          item_title: row.item_title || row.report?.identifiedItem || 'Audited Item',
+          item_url: row.item_url || undefined,
+          image_url: row.image_url || undefined,
+          listing_price_gbp:
+            typeof row.listing_price_gbp === 'number'
+              ? row.listing_price_gbp
+              : row.report?.priceAnalysis?.listingPriceGBP,
+          report: row.report,
+        }));
+        setVaultItems(mapped);
+        localStorage.setItem('spottherep_vault_v2', JSON.stringify(mapped));
+      }
+    } catch (err) {
+      console.error('Vault sync load error:', err);
+      loadLocalVault();
+    }
+  };
+
   useEffect(() => {
+    loadLocalVault();
+
     supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
       setSession(currentSession);
       if (currentSession?.user) {
         fetchEbayConnection(currentSession.user.id);
+        loadCloudVault();
       }
     });
 
@@ -105,19 +149,12 @@ export default function App() {
       setSession(newSession);
       if (newSession?.user) {
         fetchEbayConnection(newSession.user.id);
+        loadCloudVault();
       } else {
         setEbayConnection(null);
+        loadLocalVault();
       }
     });
-
-    const savedVault = localStorage.getItem('spottherep_vault_v2');
-    if (savedVault) {
-      try {
-        setVaultItems(JSON.parse(savedVault));
-      } catch {
-        setVaultItems([]);
-      }
-    }
 
     return () => subscription.unsubscribe();
   }, []);
@@ -192,9 +229,9 @@ export default function App() {
       const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
         body: {
           action: 'connect_token',
-          access_token: ebayAccessTokenInput.trim(),
-          refresh_token: ebayRefreshTokenInput.trim() || undefined,
-          ebay_username: ebayUsernameInput.trim() || 'eBay_Buyer',
+          accessToken: ebayAccessTokenInput.trim(),
+          refreshToken: ebayRefreshTokenInput.trim() || undefined,
+          ebayUsername: ebayUsernameInput.trim() || 'eBay_Buyer',
           marketplace: ebayMarketplaceInput,
         },
       });
@@ -203,8 +240,8 @@ export default function App() {
       if (data?.error) throw new Error(data.error);
 
       const linked: EbayConnection = {
-        ebay_username: data?.connection?.ebay_username || ebayUsernameInput.trim() || 'eBay_Buyer',
-        marketplace: data?.connection?.marketplace || ebayMarketplaceInput,
+        ebay_username: ebayUsernameInput.trim() || 'eBay_Buyer',
+        marketplace: ebayMarketplaceInput,
         updated_at: new Date().toISOString(),
       };
 
@@ -237,9 +274,13 @@ export default function App() {
     setEbayModalOpen(false);
   };
 
-  const handleSaveToVault = (report: ForensicResult, meta?: { title?: string; url?: string; image?: string }) => {
+  const handleSaveToVault = async (
+    report: ForensicResult,
+    meta?: { title?: string; url?: string; image?: string }
+  ) => {
+    const tempId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const newEntry: VaultItem = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: tempId,
       created_at: new Date().toISOString(),
       item_title: meta?.title || report.identifiedItem || 'Audited Item',
       item_url: meta?.url,
@@ -251,14 +292,43 @@ export default function App() {
     const updated = [newEntry, ...vaultItems];
     setVaultItems(updated);
     localStorage.setItem('spottherep_vault_v2', JSON.stringify(updated));
+
+    if (session?.user) {
+      try {
+        const savedRow = await saveAuditToVault({
+          item_title: newEntry.item_title,
+          item_url: newEntry.item_url,
+          image_url: newEntry.image_url,
+          listing_price_gbp: newEntry.listing_price_gbp,
+          report,
+        });
+        if (savedRow?.id) {
+          setVaultItems((prev) =>
+            prev.map((item) => (item.id === tempId ? { ...item, id: String(savedRow.id) } : item))
+          );
+        }
+      } catch (err) {
+        console.error('Failed to sync save to Supabase:', err);
+      }
+    }
   };
 
-  const handleDeleteVaultItem = (id: string) => {
+  const handleDeleteVaultItem = async (id: string) => {
+    const target = vaultItems.find((v) => v.id === id);
     const updated = vaultItems.filter((item) => item.id !== id);
     setVaultItems(updated);
     localStorage.setItem('spottherep_vault_v2', JSON.stringify(updated));
-    if (selectedVaultReport && vaultItems.find((v) => v.id === id)?.report === selectedVaultReport) {
+
+    if (selectedVaultReport && target?.report === selectedVaultReport) {
       setSelectedVaultReport(null);
+    }
+
+    if (session?.user) {
+      try {
+        await deleteAuditFromVault(id);
+      } catch (err) {
+        console.error('Failed to delete from Supabase:', err);
+      }
     }
   };
 
@@ -479,9 +549,14 @@ export default function App() {
           <div className="space-y-6">
             <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h1 className="text-2xl font-extrabold text-[#090d16]">
-                  My Forensic Vault
-                </h1>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-2xl font-extrabold text-[#090d16]">
+                    My Forensic Vault
+                  </h1>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe]">
+                    {session ? 'Cloud Synced' : 'Local Browser Storage'}
+                  </span>
+                </div>
                 <p className="text-sm text-[#334155] mt-1">
                   Saved authenticity certificates, price intelligence benchmarks, and dispute evidence packs.
                 </p>
