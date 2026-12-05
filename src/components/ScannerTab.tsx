@@ -24,6 +24,7 @@ import {
   ForensicResult,
   analyzeItemAuthenticity,
   analyzeBatchItems,
+  convertToGBP,
   formatMoney,
   getCurrencyConfig,
 } from '../lib/gemini';
@@ -69,6 +70,20 @@ const OPTIONAL_CATEGORIES = [
   { id: '220', label: 'Toys & Hobbies' },
   { id: '6000', label: 'eBay Motors & Parts' },
 ];
+
+function dataUrlToInlinePart(dataUrl: string): { mimeType: string; data: string } | null {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  return { mimeType: match[1], data: match[2] };
+}
+
+function toValidCurrency(code?: string, fallback: CurrencyCode = 'USD'): CurrencyCode {
+  const upper = (code || '').toUpperCase();
+  if (['USD', 'GBP', 'EUR', 'AUD', 'CAD', 'JPY'].includes(upper)) {
+    return upper as CurrencyCode;
+  }
+  return fallback;
+}
 
 export default function ScannerTab({
   currency,
@@ -128,7 +143,6 @@ export default function ScannerTab({
     image?: string;
   } | null>(null);
 
-  // Load recent searches on mount
   useEffect(() => {
     try {
       const stored = localStorage.getItem(RECENT_SEARCHES_KEY);
@@ -165,11 +179,12 @@ export default function ScannerTab({
     try {
       const { data, error } = await supabase.functions.invoke('search-ebay', {
         body: {
+          query: activeQuery,
           q: activeQuery,
           marketplace: ebayMarketplace || 'EBAY_US',
-          category_ids: categoryId || undefined,
-          buyingOptions: buyingFormat !== 'ALL' ? buyingFormat : undefined,
-          conditions: conditionFilter !== 'ALL' ? conditionFilter : undefined,
+          categoryId: categoryId || undefined,
+          buyingFormat: buyingFormat !== 'ALL' ? buyingFormat : undefined,
+          condition: conditionFilter !== 'ALL' ? conditionFilter : undefined,
           minPrice: minPrice ? Number(minPrice) : undefined,
           maxPrice: maxPrice ? Number(maxPrice) : undefined,
           deliveryPostalCode: postalCode.trim() || undefined,
@@ -186,7 +201,28 @@ export default function ScannerTab({
       }
       if (data?.error) throw new Error(data.error);
 
-      setListings(data?.itemSummaries || []);
+      const resultsList: EbayListingItem[] =
+        Array.isArray(data?.itemSummaries) && data.itemSummaries.length > 0
+          ? data.itemSummaries
+          : Array.isArray(data?.items)
+          ? data.items.map((it: any) => ({
+              itemId: it.itemId || it.id,
+              title: it.title,
+              price: it.price || { value: String(it.priceLocal ?? 0), currency: it.currency || currency },
+              image: it.image || (it.imageUrl ? { imageUrl: it.imageUrl } : undefined),
+              itemWebUrl: it.itemWebUrl || it.itemUrl,
+              condition: it.condition,
+              seller: it.seller || {
+                username: it.sellerUsername,
+                feedbackPercentage: String(it.sellerFeedbackPct ?? 99),
+                feedbackScore: it.sellerFeedbackScore ?? 0,
+              },
+              buyingOptions: it.buyingOptions,
+              itemLocation: it.itemLocation,
+            }))
+          : [];
+
+      setListings(resultsList);
     } catch (err: any) {
       setSearchError(
         err?.message ||
@@ -204,19 +240,28 @@ export default function ScannerTab({
     setSearchError(null);
 
     try {
+      const itemCurrency = toValidCurrency(item.price?.currency, currency);
+      const rawPrice = item.price ? Number(item.price.value) : 0;
+      const priceGBP = rawPrice > 0 ? convertToGBP(rawPrice, itemCurrency) : undefined;
+
+      const sellerNotes = [
+        item.condition ? `Condition: ${item.condition}` : '',
+        item.seller
+          ? `Seller: ${item.seller.username} (${item.seller.feedbackPercentage || 'N/A'}% positive, ${
+              item.seller.feedbackScore ?? 0
+            } feedback)`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
       const result = await analyzeItemAuthenticity({
         title: item.title,
         listingUrl: item.itemWebUrl,
         imageUrls: item.image?.imageUrl ? [item.image.imageUrl] : [],
-        askingPrice: item.price ? Number(item.price.value) : undefined,
-        currencyCode: (item.price?.currency as CurrencyCode) || currency,
-        sellerInfo: item.seller
-          ? `${item.seller.username} (${item.seller.feedbackPercentage || 'N/A'}% positive, ${
-              item.seller.feedbackScore ?? 0
-            } feedback)`
-          : undefined,
-        condition: item.condition,
-        engine: engineMode,
+        priceGBP,
+        sellerNotes: sellerNotes || undefined,
+        mode: engineMode,
       });
 
       setActiveReports([result]);
@@ -242,14 +287,17 @@ export default function ScannerTab({
 
     try {
       const results = await analyzeBatchItems(
-        chosen.map((item) => ({
-          title: item.title,
-          listingUrl: item.itemWebUrl,
-          imageUrls: item.image?.imageUrl ? [item.image.imageUrl] : [],
-          askingPrice: item.price ? Number(item.price.value) : undefined,
-          currencyCode: (item.price?.currency as CurrencyCode) || currency,
-          condition: item.condition,
-        })),
+        chosen.map((item) => {
+          const itemCurrency = toValidCurrency(item.price?.currency, currency);
+          const rawPrice = item.price ? Number(item.price.value) : 0;
+          return {
+            title: item.title,
+            listingUrl: item.itemWebUrl,
+            imageUrls: item.image?.imageUrl ? [item.image.imageUrl] : [],
+            priceGBP: rawPrice > 0 ? convertToGBP(rawPrice, itemCurrency) : undefined,
+            sellerNotes: item.condition ? `Condition: ${item.condition}` : undefined,
+          };
+        }),
         engineMode
       );
 
@@ -298,13 +346,19 @@ export default function ScannerTab({
     setSpotError(null);
 
     try {
+      const imageBase64List = spotPreviews
+        .map(dataUrlToInlinePart)
+        .filter((p): p is { mimeType: string; data: string } => p !== null);
+
+      const rawPrice = spotPrice ? Number(spotPrice) : 0;
+      const priceGBP = rawPrice > 0 ? convertToGBP(rawPrice, currency) : undefined;
+
       const result = await analyzeItemAuthenticity({
         listingUrl: spotUrl.trim() || undefined,
-        base64Images: spotPreviews,
-        askingPrice: spotPrice ? Number(spotPrice) : undefined,
-        currencyCode: currency,
-        additionalContext: spotNotes.trim() || undefined,
-        engine: engineMode,
+        imageBase64List,
+        priceGBP,
+        sellerNotes: spotNotes.trim() || undefined,
+        mode: engineMode,
       });
 
       setActiveReports([result]);
@@ -357,8 +411,8 @@ export default function ScannerTab({
       const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
         body: {
           action: 'place_bid',
-          item_id: itemId,
-          max_bid_amount: amount,
+          itemId,
+          amount,
           currency,
         },
       });
@@ -437,8 +491,8 @@ export default function ScannerTab({
             onChange={(e) => setEngineMode(e.target.value as EngineMode)}
             className="px-3 py-2 rounded-xl border-2 border-[#cbd5e1] bg-[#ffffff] text-xs sm:text-sm font-bold text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
           >
-            <option value="flash">Gemini 2.5 Flash (Rapid)</option>
-            <option value="pro">Gemini 2.5 Pro (Deep Forensics)</option>
+            <option value="flash">Gemini 3.5 Flash-Lite (Rapid)</option>
+            <option value="pro">Gemini 3.5 Pro (Deep Forensics)</option>
           </select>
         </div>
       </div>
@@ -529,7 +583,6 @@ export default function ScannerTab({
               </div>
             </div>
 
-            {/* Automatic Recent Search Chips */}
             {recentSearches.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-[#475569] mr-1">
@@ -569,7 +622,6 @@ export default function ScannerTab({
             </div>
           )}
 
-          {/* Batch Audit Toolbar */}
           {selectedCount > 0 && (
             <div className="bg-[#090d16] text-[#ffffff] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <span className="text-sm font-extrabold">
@@ -595,7 +647,6 @@ export default function ScannerTab({
             </div>
           )}
 
-          {/* Search Results Grid */}
           {listings.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {listings.map((item) => {
@@ -725,7 +776,6 @@ export default function ScannerTab({
             </p>
           </div>
 
-          {/* Photo Dropzone */}
           <div>
             <input
               ref={fileInputRef}
@@ -771,7 +821,6 @@ export default function ScannerTab({
             )}
           </div>
 
-          {/* Optional Listing URL & Asking Price */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
               <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
@@ -888,7 +937,8 @@ export default function ScannerTab({
           {syncedItems.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {syncedItems.map((item: any, idx: number) => {
-                const id = item.itemId || String(idx);
+                const id = item.itemId || item.id || String(idx);
+                const priceNum = Number(item.price?.value ?? item.priceLocal ?? 0);
                 return (
                   <div
                     key={id}
@@ -896,14 +946,14 @@ export default function ScannerTab({
                   >
                     <div>
                       <span className="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded bg-[#eff6ff] text-[#1d4ed8]">
-                        {item.source || 'Watchlist'}
+                        {item.source || item.accountBucket || 'Watchlist'}
                       </span>
                       <h3 className="text-sm font-extrabold text-[#090d16] mt-2 line-clamp-2">
                         {item.title}
                       </h3>
-                      {item.price && (
+                      {priceNum > 0 && (
                         <p className="text-sm font-bold text-[#334155] mt-1">
-                          Current: {formatMoney(Number(item.price.value || 0), currency)}
+                          Current: {formatMoney(priceNum, currency)}
                         </p>
                       )}
                     </div>
