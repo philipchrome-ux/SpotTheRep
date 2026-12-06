@@ -16,19 +16,24 @@ import {
   Search,
   Lock,
   Sparkles,
+  RotateCcw,
 } from 'lucide-react';
 import {
   CurrencyCode,
   ForensicResult,
+  ReportDetailLevel,
   ComponentCheck,
   SoldComp,
   formatMoney,
 } from '../lib/gemini';
 
-interface ForensicReportCardProps {
+export interface ForensicReportCardProps {
   report: ForensicResult;
   currency: CurrencyCode;
-  detailLevel?: 'quick' | 'full';
+  detailLevel?: ReportDetailLevel;
+  listingUrl?: string;
+  scannedImages?: string[];
+  onScanAnother?: () => void;
   onSaveToVault?: () => void;
   isSaved?: boolean;
 }
@@ -36,14 +41,23 @@ interface ForensicReportCardProps {
 export default function ForensicReportCard({
   report,
   currency,
-  detailLevel = 'full',
+  detailLevel,
+  listingUrl,
+  scannedImages = [],
+  onScanAnother,
   onSaveToVault,
   isSaved = false,
 }: ForensicReportCardProps) {
   const [copiedCert, setCopiedCert] = useState(false);
 
+  const effectiveDetailLevel: ReportDetailLevel =
+    detailLevel || report.detailLevel || 'full';
+
   const score = Math.max(0, Math.min(1000, Number(report.authenticityScore) || 0));
-  const confidence = Math.max(1, Math.min(99, Number(report.confidencePct) || Math.round(score / 10)));
+  const confidence = Math.max(
+    1,
+    Math.min(99, Number(report.confidencePct) || Math.round(score / 10))
+  );
 
   const isAuthentic = score >= 750;
   const isCaution = score >= 450 && score < 750;
@@ -75,9 +89,9 @@ export default function ForensicReportCard({
         ringColor: '#dc2626',
       };
 
-  const idx = report.indexBreakdown || {
+  const idx = report.subScores || {
     visualCraftsmanship: Math.round(score * 0.4),
-    tagAndSerial: Math.round(score * 0.25),
+    tagAndSerialProvenance: Math.round(score * 0.25),
     sellerTrust: Math.round(score * 0.2),
     marketPriceAlignment: Math.round(score * 0.15),
   };
@@ -85,21 +99,32 @@ export default function ForensicReportCard({
   const price = report.priceAnalysis || {
     listingPriceGBP: 0,
     estimatedMarketValueGBP: 0,
-    estimatedMarketLowGBP: 0,
-    estimatedMarketHighGBP: 0,
     rrpGBP: 0,
+    secondhandLowGBP: 0,
+    secondhandHighGBP: 0,
     valueForMoneyScore: 5,
-    assessment: 'Unknown',
-    note: '',
+    trendPoints: [320, 340, 315, 355, 345, 360],
     recentSoldComps: [],
-    sixMonthTrend: [320, 340, 315, 355, 345, 360],
+    anomalyAlert: '',
+    assessment: 'Unknown' as const,
+    note: '',
+  };
+
+  const threat = report.counterfeitThreat || {
+    level: 'MODERATE' as const,
+    note: '',
+  };
+
+  const photoCheck = report.stolenPhotoCheck || {
+    risk: 'Low' as const,
+    note: '',
   };
 
   const guard = report.buyerProtection || {
     ebayAuthenticityGuarantee: false,
     ebayMoneyBackGuarantee: true,
     vintedVerification: false,
-    section75Eligible: (price.listingPriceGBP || price.estimatedMarketValueGBP || 0) >= 100,
+    section75Applies: (price.listingPriceGBP || price.estimatedMarketValueGBP || 0) >= 100,
     advice:
       'eBay Money Back Guarantee applies to standard purchases, while credit card payments over £100 provide UK Section 75 protection.',
   };
@@ -110,13 +135,26 @@ export default function ForensicReportCard({
 
   const comps: SoldComp[] = Array.isArray(price.recentSoldComps) ? price.recentSoldComps : [];
   const trend: number[] =
-    Array.isArray(price.sixMonthTrend) && price.sixMonthTrend.length >= 2
-      ? price.sixMonthTrend
+    Array.isArray(price.trendPoints) && price.trendPoints.length >= 2
+      ? price.trendPoints
       : [310, 330, 305, 345, 335, 350];
 
-  const caseId = report.caseId || `STR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const questionsList: string[] =
+    Array.isArray(report.questionsForSeller) && report.questionsForSeller.length > 0
+      ? report.questionsForSeller
+      : Array.isArray(report.recommendations)
+      ? report.recommendations
+      : [];
+
+  const caseId =
+    report.caseId || `STR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
   const itemName = report.identifiedItem || 'Audited Item';
   const encodedQuery = encodeURIComponent(itemName);
+
+  const firstHttpImage = scannedImages.find((src) => /^https?:\/\//i.test(src));
+  const reverseImageUrl = firstHttpImage
+    ? `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(firstHttpImage)}`
+    : `https://www.google.com/search?tbm=isch&q=${encodedQuery}`;
 
   const handleShareCertificate = () => {
     const shareText = `SpotTheRep Forensic Certificate (${caseId})\nItem: ${itemName}\nVerdict: ${badgeText} (${score}/1000 • ${confidence}% confidence)\nVerify: ${window.location.origin}/?verify=${encodeURIComponent(caseId)}`;
@@ -222,6 +260,27 @@ export default function ForensicReportCard({
                 {copiedCert ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
                 {copiedCert ? 'Copied Certificate' : 'Share Certificate'}
               </button>
+              {listingUrl && (
+                <a
+                  href={listingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#ffffff] text-[#090d16] border border-[#cbd5e1] hover:border-[#090d16]"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  View Listing
+                </a>
+              )}
+              {onScanAnother && (
+                <button
+                  type="button"
+                  onClick={onScanAnother}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#ffffff] text-[#334155] border border-[#cbd5e1] hover:border-[#090d16]"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Close Report
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -238,9 +297,9 @@ export default function ForensicReportCard({
               {itemName}
             </h2>
           </div>
-          {report.marketplaceBadge && (
+          {report.marketplaceTag && (
             <span className="text-xs font-extrabold uppercase px-2.5 py-1 rounded-lg bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe] shrink-0">
-              {report.marketplaceBadge}
+              {report.marketplaceTag}
             </span>
           )}
         </div>
@@ -255,10 +314,10 @@ export default function ForensicReportCard({
                 ? formatMoney(price.estimatedMarketValueGBP, currency)
                 : 'Check Comps'}
             </p>
-            {price.estimatedMarketLowGBP > 0 && price.estimatedMarketHighGBP > 0 && (
+            {price.secondhandLowGBP > 0 && price.secondhandHighGBP > 0 && (
               <p className="text-xs font-semibold text-[#475569] mt-0.5">
-                Band: {formatMoney(price.estimatedMarketLowGBP, currency)} –{' '}
-                {formatMoney(price.estimatedMarketHighGBP, currency)}
+                Band: {formatMoney(price.secondhandLowGBP, currency)} –{' '}
+                {formatMoney(price.secondhandHighGBP, currency)}
               </p>
             )}
           </div>
@@ -277,38 +336,39 @@ export default function ForensicReportCard({
         </div>
 
         {/* Price Anomaly Alert */}
-        {(price.assessment === 'Suspiciously Cheap' || !isAuthentic) && price.note && (
-          <div className="p-3.5 rounded-xl bg-[#fffbeb] border border-[#f59e0b] space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-[#92400e]">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              PRICE ANOMALY ALERT
+        {(price.anomalyAlert || price.assessment === 'Underpriced / Suspicious' || !isAuthentic) &&
+          (price.anomalyAlert || price.note) && (
+            <div className="p-3.5 rounded-xl bg-[#fffbeb] border border-[#f59e0b] space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-[#92400e]">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                PRICE ANOMALY ALERT
+              </div>
+              <p className="text-xs font-medium text-[#78350f] leading-relaxed">
+                {price.anomalyAlert || price.note}
+              </p>
             </div>
-            <p className="text-xs font-medium text-[#78350f] leading-relaxed">{price.note}</p>
-          </div>
-        )}
+          )}
 
         {/* Stolen / Stock Photo Check */}
-        {report.stockPhotoRisk && (
-          <div className="pt-2 border-t border-[#e2e8f0] space-y-1.5">
-            <span
-              className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-2.5 py-1 rounded-lg border ${
-                report.stockPhotoRisk === 'Low'
-                  ? 'bg-[#ecfdf5] text-[#065f46] border-[#059669]'
-                  : 'bg-[#fffbeb] text-[#92400e] border-[#d97706]'
-              }`}
-            >
-              <Camera className="w-3.5 h-3.5" />
-              Stolen / stock photo check: {report.stockPhotoRisk}
-            </span>
-            {report.stockPhotoNote && (
-              <p className="text-xs text-[#334155] leading-relaxed">{report.stockPhotoNote}</p>
-            )}
-          </div>
-        )}
+        <div className="pt-2 border-t border-[#e2e8f0] space-y-1.5">
+          <span
+            className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-2.5 py-1 rounded-lg border ${
+              photoCheck.risk === 'Low'
+                ? 'bg-[#ecfdf5] text-[#065f46] border-[#059669]'
+                : 'bg-[#fffbeb] text-[#92400e] border-[#d97706]'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Stolen / stock photo check: {photoCheck.risk}
+          </span>
+          {photoCheck.note && (
+            <p className="text-xs text-[#334155] leading-relaxed">{photoCheck.note}</p>
+          )}
+        </div>
       </div>
 
-      {/* FULL DOSSIER SECTIONS (Shown when detailLevel === 'full') */}
-      {detailLevel === 'full' && (
+      {/* FULL DOSSIER SECTIONS */}
+      {effectiveDetailLevel === 'full' && (
         <>
           {/* 3. SPOTTHEREP AUTHENTICITY INDEX (/1000) */}
           <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-4">
@@ -356,7 +416,7 @@ export default function ForensicReportCard({
                 },
                 {
                   label: 'Tag & Serial Provenance',
-                  val: idx.tagAndSerial,
+                  val: idx.tagAndSerialProvenance,
                   max: 250,
                   color: 'bg-[#d97706]',
                 },
@@ -395,43 +455,39 @@ export default function ForensicReportCard({
           </div>
 
           {/* 4. COUNTERFEIT THREAT METER */}
-          {report.counterfeitThreatLevel && (
-            <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-[#dc2626]" />
-                  COUNTERFEIT THREAT METER
-                </span>
-                <span
-                  className={`text-xs font-extrabold uppercase ${
-                    report.counterfeitThreatLevel === 'HIGH'
-                      ? 'text-[#dc2626]'
-                      : report.counterfeitThreatLevel === 'MEDIUM'
-                      ? 'text-[#d97706]'
-                      : 'text-[#059669]'
-                  }`}
-                >
-                  {report.counterfeitThreatLevel}
-                </span>
-              </div>
-              <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${
-                    report.counterfeitThreatLevel === 'HIGH'
-                      ? 'bg-[#dc2626] w-[88%]'
-                      : report.counterfeitThreatLevel === 'MEDIUM'
-                      ? 'bg-[#f59e0b] w-[55%]'
-                      : 'bg-[#059669] w-[25%]'
-                  }`}
-                />
-              </div>
-              {report.counterfeitThreatNote && (
-                <p className="text-xs text-[#334155] leading-relaxed">
-                  {report.counterfeitThreatNote}
-                </p>
-              )}
+          <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 text-[#dc2626]" />
+                COUNTERFEIT THREAT METER
+              </span>
+              <span
+                className={`text-xs font-extrabold uppercase ${
+                  threat.level === 'HIGH'
+                    ? 'text-[#dc2626]'
+                    : threat.level === 'MODERATE'
+                    ? 'text-[#d97706]'
+                    : 'text-[#059669]'
+                }`}
+              >
+                {threat.level}
+              </span>
             </div>
-          )}
+            <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  threat.level === 'HIGH'
+                    ? 'bg-[#dc2626] w-[88%]'
+                    : threat.level === 'MODERATE'
+                    ? 'bg-[#f59e0b] w-[55%]'
+                    : 'bg-[#059669] w-[25%]'
+                }`}
+              />
+            </div>
+            {threat.note && (
+              <p className="text-xs text-[#334155] leading-relaxed">{threat.note}</p>
+            )}
+          </div>
 
           {/* 5. BUYER PROTECTION GUARDRAIL */}
           <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-3">
@@ -456,7 +512,7 @@ export default function ForensicReportCard({
                 },
                 {
                   label: 'Section 75 (credit card £100+)',
-                  active: guard.section75Eligible,
+                  active: guard.section75Applies,
                 },
               ].map((item) => (
                 <div
@@ -498,12 +554,12 @@ export default function ForensicReportCard({
               )}
             </div>
 
-            {price.estimatedMarketLowGBP > 0 && price.estimatedMarketHighGBP > 0 && (
+            {price.secondhandLowGBP > 0 && price.secondhandHighGBP > 0 && (
               <div className="flex items-center justify-between text-xs font-bold">
                 <span className="text-[#475569]">Secondhand band</span>
                 <span className="text-sm font-extrabold text-[#090d16]">
-                  {formatMoney(price.estimatedMarketLowGBP, currency)} –{' '}
-                  {formatMoney(price.estimatedMarketHighGBP, currency)}
+                  {formatMoney(price.secondhandLowGBP, currency)} –{' '}
+                  {formatMoney(price.secondhandHighGBP, currency)}
                 </span>
               </div>
             )}
@@ -551,9 +607,9 @@ export default function ForensicReportCard({
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="font-extrabold text-[#059669]">
-                          {formatMoney(comp.soldPriceGBP, currency)}
+                          {formatMoney(comp.priceGBP, currency)}
                         </span>
-                        <span className="text-[#64748b]">{comp.soldDate}</span>
+                        <span className="text-[#64748b]">{comp.date}</span>
                       </div>
                     </div>
                   ))}
@@ -603,25 +659,25 @@ export default function ForensicReportCard({
           </div>
 
           {/* 8. FORENSIC CHECKS: SELLER RISK + COMPONENT BREAKDOWN */}
-          {(report.sellerRiskSummary || components.length > 0) && (
+          {(report.sellerRiskAssessment || components.length > 0) && (
             <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-4">
               <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] block">
                 FORENSIC CHECKS
               </span>
 
-              {report.sellerRiskSummary && (
+              {report.sellerRiskAssessment && (
                 <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] space-y-1">
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
                     SELLER RISK ASSESSMENT
                   </span>
                   <p className="text-xs text-[#090d16] leading-relaxed">
-                    {report.sellerRiskSummary}
+                    {report.sellerRiskAssessment}
                   </p>
                 </div>
               )}
 
               <a
-                href={`https://lens.google.com/uploadbyurl?url=${encodedQuery}`}
+                href={reverseImageUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-between p-3.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] hover:border-[#1d4ed8] text-xs font-bold"
@@ -735,7 +791,7 @@ export default function ForensicReportCard({
       </div>
 
       {/* 10. QUESTIONS TO ASK THE SELLER / NEXT STEPS */}
-      {report.recommendations?.length > 0 && (
+      {questionsList.length > 0 && (
         <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] flex items-center gap-1.5">
@@ -743,11 +799,11 @@ export default function ForensicReportCard({
               QUESTIONS TO ASK THE SELLER
             </span>
             <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#f1f5f9] text-[#475569]">
-              {report.recommendations.length} items
+              {questionsList.length} items
             </span>
           </div>
           <div className="space-y-2">
-            {report.recommendations.map((rec, i) => (
+            {questionsList.map((rec, i) => (
               <div
                 key={i}
                 className="p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs font-medium text-[#090d16] flex items-start gap-2.5"
