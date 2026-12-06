@@ -1,8 +1,8 @@
-const EBAY_OAUTH_URL = 'https://ebay.com';
-const EBAY_SEARCH_URL = 'https://ebay.com';
-const EBAY_SCOPE = 'https://ebay.com';
+const EBAY_OAUTH_URL = 'https://api.ebay.com/identity/v1/oauth2/token';
+const EBAY_SEARCH_URL = 'https://api.ebay.com/buy/browse/v1/item_summary/search';
+const EBAY_SCOPE = 'https://api.ebay.com/oauth/api_scope';
 
-type SupportedMarketplace = 'EBAY_GB' | 'EBAY_US' | 'EBAY_DE' | 'EBAY_AU' | 'EBAY_CA';
+type SupportedMarketplace = 'EBAY_GB' | 'EBAY_US' | 'EBAY_DE' | 'EBAY_AU' | 'EBAY_CA' | 'EBAY_FR' | 'EBAY_IT' | 'EBAY_ES';
 
 const MARKETPLACE_CURRENCY: Record<SupportedMarketplace, string> = {
   EBAY_GB: 'GBP',
@@ -10,6 +10,9 @@ const MARKETPLACE_CURRENCY: Record<SupportedMarketplace, string> = {
   EBAY_DE: 'EUR',
   EBAY_AU: 'AUD',
   EBAY_CA: 'CAD',
+  EBAY_FR: 'EUR',
+  EBAY_IT: 'EUR',
+  EBAY_ES: 'EUR',
 };
 
 const corsHeaders = {
@@ -28,7 +31,10 @@ async function getAppToken(clientId: string, clientSecret: string): Promise<stri
     },
     body: `grant_type=client_credentials&scope=${encodeURIComponent(EBAY_SCOPE)}`,
   });
-  if (!res.ok) throw new Error(`eBay OAuth failed (${res.status})`);
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    throw new Error(`eBay OAuth failed (${res.status}): ${errBody.slice(0, 120)}`);
+  }
   const data = await res.json();
   return data.access_token as string;
 }
@@ -40,10 +46,11 @@ Deno.serve(async (req: Request) => {
 
   try {
     const body = await req.json().catch(() => ({}));
-    const marketplace = (body.marketplace || 'EBAY_US') as SupportedMarketplace;
-    const currency = MARKETPLACE_CURRENCY[marketplace] || 'USD';
-    const query = String(body.query || '').trim();
-    const categoryId = body.categoryId && body.categoryId !== 'all' ? String(body.categoryId) : '';
+    const marketplace = (body.marketplace || 'EBAY_GB') as SupportedMarketplace;
+    const currency = MARKETPLACE_CURRENCY[marketplace] || 'GBP';
+    const query = String(body.query ?? body.q ?? '').trim();
+    const rawCat = body.categoryId ?? body.category_ids ?? '';
+    const categoryId = rawCat && rawCat !== 'all' ? String(rawCat) : '';
 
     if (!query && !categoryId) {
       return new Response(
@@ -74,22 +81,25 @@ Deno.serve(async (req: Request) => {
     if (query) params.set('q', query);
     if (categoryId) params.set('category_ids', categoryId);
 
-    // Sort mapping
-    if (body.sort === 'price_asc') params.set('sort', 'price');
-    else if (body.sort === 'price_desc') params.set('sort', '-price');
-    else if (body.sort === 'newly_listed') params.set('sort', 'newlyListed');
-    else if (body.sort === 'ending_soonest') params.set('sort', 'endingSoonest');
+    const sortVal = body.sort || '';
+    if (sortVal === 'price_asc' || sortVal === 'price') params.set('sort', 'price');
+    else if (sortVal === 'price_desc' || sortVal === '-price') params.set('sort', '-price');
+    else if (sortVal === 'newly_listed' || sortVal === 'newlyListed') params.set('sort', 'newlyListed');
+    else if (sortVal === 'ending_soonest' || sortVal === 'endingSoonest') params.set('sort', 'endingSoonest');
 
-    // Dynamic Browse API filters
     const filters: string[] = [];
-    if (body.buyingFormat === 'buy_it_now') filters.push('buyingOptions:{FIXED_PRICE}');
-    else if (body.buyingFormat === 'auction') filters.push('buyingOptions:{AUCTION}');
-    else if (body.buyingFormat === 'best_offer') filters.push('buyingOptions:{BEST_OFFER}');
+    const formatVal = body.buyingFormat ?? body.buyingOptions ?? '';
+    if (formatVal === 'buy_it_now' || formatVal === 'FIXED_PRICE') filters.push('buyingOptions:{FIXED_PRICE}');
+    else if (formatVal === 'auction' || formatVal === 'AUCTION') filters.push('buyingOptions:{AUCTION}');
+    else if (formatVal === 'best_offer' || formatVal === 'BEST_OFFER') filters.push('buyingOptions:{BEST_OFFER}');
 
-    if (body.condition === 'new') filters.push('conditions:{NEW}');
-    else if (body.condition === 'open_box') filters.push('conditions:{OPEN_BOX}');
-    else if (body.condition === 'used') filters.push('conditions:{USED}');
-    else if (body.condition === 'parts') filters.push('conditions:{FOR_PARTS_OR_NOT_WORKING}');
+    const condVal = body.condition ?? body.conditions ?? '';
+    if (condVal === 'new' || condVal === 'NEW') filters.push('conditions:{NEW}');
+    else if (condVal === 'open_box' || condVal === 'OPEN_BOX') filters.push('conditions:{OPEN_BOX}');
+    else if (condVal === 'used' || condVal === 'USED') filters.push('conditions:{USED}');
+    else if (condVal === 'parts' || condVal === 'FOR_PARTS_OR_NOT_WORKING') {
+      filters.push('conditions:{FOR_PARTS_OR_NOT_WORKING}');
+    }
 
     if (body.minPrice || body.maxPrice) {
       const min = body.minPrice ? Number(body.minPrice) : '';
