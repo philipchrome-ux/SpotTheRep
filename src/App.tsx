@@ -85,27 +85,35 @@ export default function App() {
     type: 'success' | 'error';
     message: string;
   } | null>(null);
-  const oauthHandledRef = useRef(false);
 
   const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
-  const [selectedVaultReport, setSelectedVaultReport] = useState<ForensicResult | null>(null);
-  const [verifyCaseId, setVerifyCaseId] = useState<string | null>(null);
+  const [selectedVaultItem, setSelectedVaultItem] = useState<VaultItem | null>(null);
 
   const [qrTitle, setQrTitle] = useState('');
   const [qrListingUrl, setQrListingUrl] = useState('');
   const [qrSerial, setQrSerial] = useState('');
-  const [qrAuditId, setQrAuditId] = useState(() => `STR-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [qrAuditId, setQrAuditId] = useState(
+    () => `STR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
+  );
   const [copiedQrLink, setCopiedQrLink] = useState(false);
 
-  const loadLocalVault = () => {
+  const [verifyParam, setVerifyParam] = useState<{ id: string; item?: string } | null>(null);
+  const oauthHandledRef = useRef(false);
+
+  const loadLocalVault = (): VaultItem[] => {
     const savedVault = localStorage.getItem('spottherep_vault_v2');
     if (savedVault) {
       try {
-        setVaultItems(JSON.parse(savedVault));
+        const parsed = JSON.parse(savedVault);
+        if (Array.isArray(parsed)) {
+          setVaultItems(parsed);
+          return parsed;
+        }
       } catch {
         setVaultItems([]);
       }
     }
+    return [];
   };
 
   const loadCloudVault = async () => {
@@ -140,7 +148,6 @@ export default function App() {
     if (!code || !activeSession?.user) return;
 
     oauthHandledRef.current = true;
-
     const savedUsername = localStorage.getItem('spottherep_pending_ebay_user') || '';
     const savedMarketplace = localStorage.getItem('spottherep_pending_ebay_mp') || 'EBAY_GB';
 
@@ -185,6 +192,7 @@ export default function App() {
         setEbayLinkStatus(null);
       }, 1200);
     } catch (err: any) {
+      oauthHandledRef.current = false;
       setEbayLinkStatus({
         type: 'error',
         message: err?.message || 'Could not complete eBay login. Please try again.',
@@ -195,13 +203,21 @@ export default function App() {
   };
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const verifyParam = params.get('verify');
-    if (verifyParam) {
-      setVerifyCaseId(verifyParam);
-    }
+    const initialItems = loadLocalVault();
 
-    loadLocalVault();
+    const params = new URLSearchParams(window.location.search);
+    const verifyId = params.get('verify');
+    const verifyItemName = params.get('item') || undefined;
+    if (verifyId) {
+      setVerifyParam({ id: verifyId, item: verifyItemName });
+      const matching = initialItems.find(
+        (v) => v.report?.caseId?.toLowerCase() === verifyId.toLowerCase()
+      );
+      if (matching) {
+        setSelectedVaultItem(matching);
+        setActiveTab('vault');
+      }
+    }
 
     supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
       setSession(currentSession);
@@ -357,13 +373,12 @@ export default function App() {
   };
 
   const handleDeleteVaultItem = async (id: string) => {
-    const target = vaultItems.find((v) => v.id === id);
     const updated = vaultItems.filter((item) => item.id !== id);
     setVaultItems(updated);
     localStorage.setItem('spottherep_vault_v2', JSON.stringify(updated));
 
-    if (selectedVaultReport && target?.report === selectedVaultReport) {
-      setSelectedVaultReport(null);
+    if (selectedVaultItem?.id === id) {
+      setSelectedVaultItem(null);
     }
 
     if (session?.user) {
@@ -375,9 +390,17 @@ export default function App() {
     }
   };
 
-  const verificationUrl = `${window.location.origin}/?verify=${encodeURIComponent(qrAuditId)}&item=${encodeURIComponent(
-    qrTitle || 'Verified Listing'
-  )}`;
+  const handleGenerateQrFromReport = (itemTitle: string, caseId: string, url?: string) => {
+    setQrTitle(itemTitle);
+    setQrAuditId(caseId);
+    if (url) setQrListingUrl(url);
+    setActiveTab('qr');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const verificationUrl = `${window.location.origin}/?verify=${encodeURIComponent(
+    qrAuditId
+  )}&item=${encodeURIComponent(qrTitle || 'Verified Listing')}`;
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=10&color=090d16&bgcolor=ffffff&data=${encodeURIComponent(
     verificationUrl
   )}`;
@@ -388,9 +411,9 @@ export default function App() {
     setTimeout(() => setCopiedQrLink(false), 2000);
   };
 
-  const matchedVerifiedVaultItem = verifyCaseId
-    ? vaultItems.find((v) => v.report?.caseId === verifyCaseId)
-    : undefined;
+  const matchedVerifiedVaultItem = verifyParam
+    ? vaultItems.find((v) => v.report?.caseId?.toLowerCase() === verifyParam.id.toLowerCase())
+    : null;
 
   return (
     <div className="min-h-screen bg-[#f1f5f9] text-[#090d16] flex flex-col font-sans antialiased">
@@ -577,42 +600,53 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {verifyCaseId && (
-          <div className="mb-6 bg-[#ecfdf5] border-2 border-[#059669] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+        {/* PUBLIC BUYER VERIFICATION BANNER (When opened via /?verify=STR-...) */}
+        {verifyParam && (
+          <div className="bg-[#ffffff] border-2 border-[#1d4ed8] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
             <div className="flex items-start gap-3">
-              <ShieldCheck className="w-6 h-6 text-[#059669] shrink-0 mt-0.5" />
+              <div className="w-10 h-10 rounded-xl bg-[#eff6ff] text-[#1d4ed8] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
               <div>
-                <p className="text-xs font-extrabold uppercase tracking-wider text-[#065f46]">
-                  Security Seal Lookup • Reference {verifyCaseId}
-                </p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#1d4ed8]">
+                    Security Seal Verification
+                  </span>
+                  <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-[#f1f5f9] border border-[#cbd5e1]">
+                    {verifyParam.id}
+                  </span>
+                </div>
                 <p className="text-sm font-bold text-[#090d16] mt-0.5">
                   {matchedVerifiedVaultItem
-                    ? `Verified Dossier Found: ${matchedVerifiedVaultItem.item_title} (${matchedVerifiedVaultItem.report.verdict} • ${matchedVerifiedVaultItem.report.authenticityScore}/1000)`
-                    : 'Scan the listing photos or paste the listing link below to independently verify this item.'}
+                    ? `Matched saved dossier for "${matchedVerifiedVaultItem.item_title}" (${matchedVerifiedVaultItem.report.authenticityScore}/1000).`
+                    : `Reference ${verifyParam.id}${
+                        verifyParam.item ? ` (${verifyParam.item})` : ''
+                      }. Run a live SpotCheck below to independently verify listing photos.`}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 self-end sm:self-center">
               {matchedVerifiedVaultItem && (
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedVaultItem(matchedVerifiedVaultItem);
                     setActiveTab('vault');
-                    setSelectedVaultReport(matchedVerifiedVaultItem.report);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-[#059669] text-[#ffffff] text-xs font-extrabold"
+                  className="px-3.5 py-2 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-xs font-extrabold hover:bg-[#1e40af]"
                 >
-                  Open Certificate
+                  View Certificate
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => {
-                  setVerifyCaseId(null);
+                  setVerifyParam(null);
                   window.history.replaceState({}, document.title, window.location.pathname);
                 }}
-                className="p-1.5 rounded-lg text-[#065f46] hover:bg-[#d1fae5]"
+                aria-label="Dismiss verification banner"
+                className="p-2 rounded-lg text-[#475569] hover:bg-[#f1f5f9]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -631,6 +665,8 @@ export default function App() {
               else setEbayModalOpen(true);
             }}
             onSaveReportToVault={handleSaveToVault}
+            onOpenVault={() => setActiveTab('vault')}
+            onGenerateQr={handleGenerateQrFromReport}
           />
         )}
 
@@ -639,9 +675,7 @@ export default function App() {
             <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2">
-                  <h1 className="text-2xl font-extrabold text-[#090d16]">
-                    My Forensic Vault
-                  </h1>
+                  <h1 className="text-2xl font-extrabold text-[#090d16]">My Forensic Vault</h1>
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe]">
                     {session ? 'Cloud Synced' : 'Local Browser Storage'}
                   </span>
@@ -659,7 +693,7 @@ export default function App() {
               </button>
             </div>
 
-            {selectedVaultReport && (
+            {selectedVaultItem && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-[#090d16]">
@@ -667,17 +701,22 @@ export default function App() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSelectedVaultReport(null)}
+                    onClick={() => setSelectedVaultItem(null)}
                     className="text-sm font-bold text-[#1d4ed8] hover:underline"
                   >
                     Close Dossier
                   </button>
                 </div>
                 <ForensicReportCard
-                  report={selectedVaultReport}
+                  report={selectedVaultItem.report}
                   currency={currency}
-                  detailLevel="full"
-                  onScanAnother={() => setSelectedVaultReport(null)}
+                  listingUrl={selectedVaultItem.item_url}
+                  scannedImages={
+                    selectedVaultItem.image_url ? [selectedVaultItem.image_url] : undefined
+                  }
+                  onGenerateQr={(title, caseId) =>
+                    handleGenerateQrFromReport(title, caseId, selectedVaultItem.item_url)
+                  }
                 />
               </div>
             )}
@@ -685,9 +724,7 @@ export default function App() {
             {vaultItems.length === 0 ? (
               <div className="bg-[#ffffff] border-2 border-dashed border-[#94a3b8] rounded-2xl p-12 text-center">
                 <Archive className="w-12 h-12 text-[#475569] mx-auto mb-3" />
-                <h2 className="text-lg font-extrabold text-[#090d16]">
-                  Your Vault is Empty
-                </h2>
+                <h2 className="text-lg font-extrabold text-[#090d16]">Your Vault is Empty</h2>
                 <p className="text-sm text-[#334155] max-w-md mx-auto mt-1 mb-5">
                   Run a forensic scan on any eBay listing, product URL, or uploaded photo and save the dossier here for buyer protection records.
                 </p>
@@ -733,7 +770,7 @@ export default function App() {
                           {item.item_title}
                         </h3>
 
-                        {typeof item.listing_price_gbp === 'number' && (
+                        {typeof item.listing_price_gbp === 'number' && item.listing_price_gbp > 0 && (
                           <p className="text-sm font-bold text-[#334155]">
                             Audited Price: {formatMoney(item.listing_price_gbp, currency)}
                           </p>
@@ -743,11 +780,32 @@ export default function App() {
                       <div className="flex items-center gap-2 pt-3 border-t border-[#e2e8f0]">
                         <button
                           type="button"
-                          onClick={() => setSelectedVaultReport(item.report)}
+                          onClick={() => {
+                            setSelectedVaultItem(item);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
                           className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#1d4ed8] text-[#ffffff] text-xs font-bold hover:bg-[#1e40af]"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           Open Dossier
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleGenerateQrFromReport(
+                              item.item_title,
+                              item.report.caseId ||
+                                `STR-${new Date().getFullYear()}-${Math.floor(
+                                  1000 + Math.random() * 9000
+                                )}`,
+                              item.item_url
+                            )
+                          }
+                          aria-label="Create Seller QR"
+                          title="Create Seller QR"
+                          className="p-2 rounded-lg border-2 border-[#cbd5e1] text-[#1d4ed8] hover:border-[#1d4ed8]"
+                        >
+                          <QrCode className="w-4 h-4" />
                         </button>
                         {item.item_url && (
                           <a
@@ -833,7 +891,11 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() =>
-                          setQrAuditId(`STR-${Math.floor(100000 + Math.random() * 900000)}`)
+                          setQrAuditId(
+                            `STR-${new Date().getFullYear()}-${Math.floor(
+                              1000 + Math.random() * 9000
+                            )}`
+                          )
                         }
                         title="Generate new ID"
                         className="px-3 rounded-xl border-2 border-[#cbd5e1] hover:border-[#090d16] text-[#090d16]"
@@ -881,9 +943,7 @@ export default function App() {
                   alt="SpotTheRep Verification QR Code"
                   className="w-48 h-48 mx-auto"
                 />
-                <p className="mt-2 font-mono text-xs font-extrabold text-[#090d16]">
-                  {qrAuditId}
-                </p>
+                <p className="mt-2 font-mono text-xs font-extrabold text-[#090d16]">{qrAuditId}</p>
               </div>
 
               <div className="w-full space-y-2">
@@ -927,7 +987,7 @@ export default function App() {
                   Link Your eBay Account
                 </h2>
                 <p className="text-sm text-[#334155] mt-1">
-                  Sign in directly with eBay to sync your bids, watchlist, and 1-click forensic auditing—no developer tokens required.
+                  Enter your eBay username and sign in with eBay to sync your bids, watchlist, and 1-click forensic auditing.
                 </p>
               </div>
               <button
@@ -943,9 +1003,7 @@ export default function App() {
             {ebayConnection && (
               <div className="p-3.5 rounded-xl bg-[#ecfdf5] border-2 border-[#059669] flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs font-extrabold uppercase text-[#065f46]">
-                    Currently Linked
-                  </p>
+                  <p className="text-xs font-extrabold uppercase text-[#065f46]">Currently Linked</p>
                   <p className="text-sm font-extrabold text-[#090d16]">
                     {ebayConnection.ebay_username} ({ebayConnection.marketplace})
                   </p>
@@ -999,11 +1057,13 @@ export default function App() {
                 className="w-full py-3.5 px-4 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-extrabold text-sm hover:bg-[#1e40af] shadow-sm flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 <ExternalLink className="w-4 h-4" />
-                {ebayOauthRedirecting ? 'Redirecting to eBay...' : 'Continue with eBay (1-Click Sign In)'}
+                {ebayOauthRedirecting
+                  ? 'Redirecting to eBay...'
+                  : 'Continue with eBay (1-Click Sign In)'}
               </button>
 
               <p className="text-xs text-[#475569] text-center">
-                You will be redirected to eBay&apos;s official login page to authorize access securely.
+                You will be redirected to eBay&apos;s official login page to authorize access—no developer tokens needed.
               </p>
 
               {ebayLinkStatus && (
