@@ -18,8 +18,6 @@ import {
   Eye,
   Lock,
   RefreshCw,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import {
@@ -81,9 +79,6 @@ export default function App() {
   const [ebayModalOpen, setEbayModalOpen] = useState(false);
   const [ebayUsernameInput, setEbayUsernameInput] = useState('');
   const [ebayMarketplaceInput, setEbayMarketplaceInput] = useState('EBAY_GB');
-  const [ebayAccessTokenInput, setEbayAccessTokenInput] = useState('');
-  const [ebayRefreshTokenInput, setEbayRefreshTokenInput] = useState('');
-  const [showDeveloperTokenForm, setShowDeveloperTokenForm] = useState(false);
   const [ebayOauthRedirecting, setEbayOauthRedirecting] = useState(false);
   const [ebayLinking, setEbayLinking] = useState(false);
   const [ebayLinkStatus, setEbayLinkStatus] = useState<{
@@ -301,67 +296,6 @@ export default function App() {
         type: 'error',
         message: err?.message || 'Failed to start eBay login.',
       });
-    }
-  };
-
-  const handleConnectEbayManual = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!session?.user) {
-      setEbayModalOpen(false);
-      setAuthModalOpen(true);
-      return;
-    }
-
-    if (!ebayAccessTokenInput.trim()) {
-      setEbayLinkStatus({
-        type: 'error',
-        message: 'Paste an eBay OAuth User Access Token or use the 1-Click button above.',
-      });
-      return;
-    }
-
-    setEbayLinking(true);
-    setEbayLinkStatus(null);
-
-    try {
-      const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
-        body: {
-          action: 'connect_token',
-          accessToken: ebayAccessTokenInput.trim(),
-          refreshToken: ebayRefreshTokenInput.trim() || undefined,
-          ebayUsername: ebayUsernameInput.trim() || 'eBay_Buyer',
-          marketplace: ebayMarketplaceInput,
-        },
-      });
-
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-
-      const linked: EbayConnection = {
-        ebay_username: ebayUsernameInput.trim() || 'eBay_Buyer',
-        marketplace: ebayMarketplaceInput,
-        updated_at: new Date().toISOString(),
-      };
-
-      setEbayConnection(linked);
-      setEbayAccessTokenInput('');
-      setEbayRefreshTokenInput('');
-      setEbayLinkStatus({
-        type: 'success',
-        message: `Connected to ${linked.ebay_username} (${linked.marketplace}).`,
-      });
-
-      setTimeout(() => {
-        setEbayModalOpen(false);
-        setEbayLinkStatus(null);
-      }, 1100);
-    } catch (err: any) {
-      setEbayLinkStatus({
-        type: 'error',
-        message: err?.message || 'Failed to link eBay account.',
-      });
-    } finally {
-      setEbayLinking(false);
     }
   };
 
@@ -1029,57 +963,6 @@ export default function App() {
                   <span>{ebayLinkStatus.message}</span>
                 </div>
               )}
-
-              <div className="pt-2 border-t border-[#e2e8f0]">
-                <button
-                  type="button"
-                  onClick={() => setShowDeveloperTokenForm((prev) => !prev)}
-                  className="w-full flex items-center justify-between text-xs font-bold text-[#475569] hover:text-[#090d16] py-1"
-                >
-                  <span>Advanced: Paste OAuth Token Manually</span>
-                  {showDeveloperTokenForm ? (
-                    <ChevronUp className="w-4 h-4" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4" />
-                  )}
-                </button>
-
-                {showDeveloperTokenForm && (
-                  <form onSubmit={handleConnectEbayManual} className="space-y-3 mt-3">
-                    <div>
-                      <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-                        eBay OAuth User Access Token *
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={ebayAccessTokenInput}
-                        onChange={(e) => setEbayAccessTokenInput(e.target.value)}
-                        placeholder="v^1.1#i^1#..."
-                        className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-                        Refresh Token (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={ebayRefreshTokenInput}
-                        onChange={(e) => setEbayRefreshTokenInput(e.target.value)}
-                        placeholder="v^1.1#i^1#r^1..."
-                        className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={ebayLinking}
-                      className="w-full py-2.5 rounded-xl bg-[#090d16] text-[#ffffff] text-xs font-bold hover:bg-[#1e293b] disabled:opacity-60"
-                    >
-                      {ebayLinking ? 'Connecting...' : 'Save Token Manually'}
-                    </button>
-                  </form>
-                )}
-              </div>
             </div>
           </div>
         </div>
