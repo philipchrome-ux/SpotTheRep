@@ -18,6 +18,8 @@ import {
   Eye,
   Lock,
   RefreshCw,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import {
@@ -53,8 +55,8 @@ interface VaultItem {
 }
 
 const EBAY_MARKETPLACES = [
-  { id: 'EBAY_US', label: 'eBay United States (ebay.com)', currency: 'USD' as CurrencyCode },
   { id: 'EBAY_GB', label: 'eBay United Kingdom (ebay.co.uk)', currency: 'GBP' as CurrencyCode },
+  { id: 'EBAY_US', label: 'eBay United States (ebay.com)', currency: 'USD' as CurrencyCode },
   { id: 'EBAY_DE', label: 'eBay Germany (ebay.de)', currency: 'EUR' as CurrencyCode },
   { id: 'EBAY_AU', label: 'eBay Australia (ebay.com.au)', currency: 'AUD' as CurrencyCode },
   { id: 'EBAY_CA', label: 'eBay Canada (ebay.ca)', currency: 'CAD' as CurrencyCode },
@@ -65,7 +67,7 @@ const EBAY_MARKETPLACES = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('scanner');
-  const [currency, setCurrency] = useState<CurrencyCode>('USD');
+  const [currency, setCurrency] = useState<CurrencyCode>('GBP');
 
   const [session, setSession] = useState<any>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -78,9 +80,11 @@ export default function App() {
   const [ebayConnection, setEbayConnection] = useState<EbayConnection | null>(null);
   const [ebayModalOpen, setEbayModalOpen] = useState(false);
   const [ebayUsernameInput, setEbayUsernameInput] = useState('');
-  const [ebayMarketplaceInput, setEbayMarketplaceInput] = useState('EBAY_US');
+  const [ebayMarketplaceInput, setEbayMarketplaceInput] = useState('EBAY_GB');
   const [ebayAccessTokenInput, setEbayAccessTokenInput] = useState('');
   const [ebayRefreshTokenInput, setEbayRefreshTokenInput] = useState('');
+  const [showDeveloperTokenForm, setShowDeveloperTokenForm] = useState(false);
+  const [ebayOauthRedirecting, setEbayOauthRedirecting] = useState(false);
   const [ebayLinking, setEbayLinking] = useState(false);
   const [ebayLinkStatus, setEbayLinkStatus] = useState<{
     type: 'success' | 'error';
@@ -132,6 +136,64 @@ export default function App() {
     }
   };
 
+  const handleOAuthCallbackIfPresent = async (activeSession: any) => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (!code || !activeSession?.user) return;
+
+    const savedUsername = localStorage.getItem('spottherep_pending_ebay_user') || '';
+    const savedMarketplace = localStorage.getItem('spottherep_pending_ebay_mp') || 'EBAY_GB';
+
+    window.history.replaceState({}, document.title, window.location.pathname);
+    setEbayModalOpen(true);
+    setEbayLinking(true);
+    setEbayLinkStatus({
+      type: 'success',
+      message: 'Completing eBay sign-in...',
+    });
+
+    try {
+      const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
+        body: {
+          action: 'exchange_code',
+          code,
+          ebayUsername: savedUsername || undefined,
+          marketplace: savedMarketplace,
+        },
+      });
+
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+
+      localStorage.removeItem('spottherep_pending_ebay_user');
+      localStorage.removeItem('spottherep_pending_ebay_mp');
+
+      const linked: EbayConnection = {
+        ebay_username: data?.connection?.ebay_username || savedUsername || 'eBay_Member',
+        marketplace: data?.connection?.marketplace || savedMarketplace,
+        updated_at: new Date().toISOString(),
+      };
+
+      setEbayConnection(linked);
+      setEbayLinkStatus({
+        type: 'success',
+        message: `Connected to ${linked.ebay_username}!`,
+      });
+
+      setTimeout(() => {
+        setEbayModalOpen(false);
+        setEbayLinkStatus(null);
+      }, 1200);
+    } catch (err: any) {
+      setEbayLinkStatus({
+        type: 'error',
+        message: err?.message || 'Could not complete eBay login. Please try again.',
+      });
+    } finally {
+      setEbayLinking(false);
+    }
+  };
+
   useEffect(() => {
     loadLocalVault();
 
@@ -140,6 +202,7 @@ export default function App() {
       if (currentSession?.user) {
         fetchEbayConnection(currentSession.user.id);
         loadCloudVault();
+        handleOAuthCallbackIfPresent(currentSession);
       }
     });
 
@@ -150,6 +213,7 @@ export default function App() {
       if (newSession?.user) {
         fetchEbayConnection(newSession.user.id);
         loadCloudVault();
+        handleOAuthCallbackIfPresent(newSession);
       } else {
         setEbayConnection(null);
         loadLocalVault();
@@ -206,7 +270,41 @@ export default function App() {
     setEbayConnection(null);
   };
 
-  const handleConnectEbay = async (e: React.FormEvent) => {
+  const handleStartOneClickEbayOAuth = async () => {
+    if (!session?.user) {
+      setEbayModalOpen(false);
+      setAuthModalOpen(true);
+      return;
+    }
+
+    setEbayOauthRedirecting(true);
+    setEbayLinkStatus(null);
+
+    try {
+      if (ebayUsernameInput.trim()) {
+        localStorage.setItem('spottherep_pending_ebay_user', ebayUsernameInput.trim());
+      }
+      localStorage.setItem('spottherep_pending_ebay_mp', ebayMarketplaceInput);
+
+      const { data, error } = await supabase.functions.invoke('ebay-account-sync', {
+        body: { action: 'get_oauth_url' },
+      });
+
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      if (!data?.url) throw new Error('Could not generate eBay login URL.');
+
+      window.location.href = data.url;
+    } catch (err: any) {
+      setEbayOauthRedirecting(false);
+      setEbayLinkStatus({
+        type: 'error',
+        message: err?.message || 'Failed to start eBay login.',
+      });
+    }
+  };
+
+  const handleConnectEbayManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session?.user) {
       setEbayModalOpen(false);
@@ -217,7 +315,7 @@ export default function App() {
     if (!ebayAccessTokenInput.trim()) {
       setEbayLinkStatus({
         type: 'error',
-        message: 'Paste a valid eBay OAuth User Access Token to link your account.',
+        message: 'Paste an eBay OAuth User Access Token or use the 1-Click button above.',
       });
       return;
     }
@@ -260,7 +358,7 @@ export default function App() {
     } catch (err: any) {
       setEbayLinkStatus({
         type: 'error',
-        message: err?.message || 'Failed to link eBay account. Verify token validity and Edge Function deployment.',
+        message: err?.message || 'Failed to link eBay account.',
       });
     } finally {
       setEbayLinking(false);
@@ -761,7 +859,7 @@ export default function App() {
                     type="url"
                     value={qrListingUrl}
                     onChange={(e) => setQrListingUrl(e.target.value)}
-                    placeholder="https://www.ebay.com/itm/..."
+                    placeholder="https://www.ebay.co.uk/itm/..."
                     className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] font-medium focus:outline-none focus:border-[#1d4ed8]"
                   />
                 </div>
@@ -829,14 +927,14 @@ export default function App() {
           aria-modal="true"
           aria-labelledby="ebay-modal-title"
         >
-          <div className="bg-[#ffffff] border-2 border-[#090d16] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+          <div className="bg-[#ffffff] border-2 border-[#090d16] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 id="ebay-modal-title" className="text-xl font-extrabold text-[#090d16]">
                   Link Your eBay Account
                 </h2>
                 <p className="text-sm text-[#334155] mt-1">
-                  Connect your eBay OAuth User Token to sync your Watchlist, Active Bids, Offers, and Purchases for instant 1-click forensic auditing and proxy bidding.
+                  Enter your eBay username and sign in with eBay to sync your bids, watchlist, and 1-click forensic auditing.
                 </p>
               </div>
               <button
@@ -869,19 +967,18 @@ export default function App() {
               </div>
             )}
 
-            <form onSubmit={handleConnectEbay} className="space-y-4">
+            <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-                    eBay Username
+                    eBay Username (Optional)
                   </label>
                   <input
                     type="text"
-                    required
                     value={ebayUsernameInput}
                     onChange={(e) => setEbayUsernameInput(e.target.value)}
                     placeholder="your_ebay_id"
-                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-medium text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
                   />
                 </div>
                 <div>
@@ -891,7 +988,7 @@ export default function App() {
                   <select
                     value={ebayMarketplaceInput}
                     onChange={(e) => setEbayMarketplaceInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#ffffff] focus:outline-none focus:border-[#1d4ed8]"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] bg-[#ffffff] focus:outline-none focus:border-[#1d4ed8]"
                   >
                     {EBAY_MARKETPLACES.map((mp) => (
                       <option key={mp.id} value={mp.id}>
@@ -902,32 +999,19 @@ export default function App() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-                  eBay OAuth User Access Token *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={ebayAccessTokenInput}
-                  onChange={(e) => setEbayAccessTokenInput(e.target.value)}
-                  placeholder="v^1.1#i^1#..."
-                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
-                />
-              </div>
+              <button
+                type="button"
+                disabled={ebayOauthRedirecting || ebayLinking}
+                onClick={handleStartOneClickEbayOAuth}
+                className="w-full py-3.5 px-4 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-extrabold text-sm hover:bg-[#1e40af] shadow-sm flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <ExternalLink className="w-4 h-4" />
+                {ebayOauthRedirecting ? 'Redirecting to eBay...' : 'Continue with eBay (1-Click Sign In)'}
+              </button>
 
-              <div>
-                <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
-                  Refresh Token (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={ebayRefreshTokenInput}
-                  onChange={(e) => setEbayRefreshTokenInput(e.target.value)}
-                  placeholder="v^1.1#i^1#r^1..."
-                  className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
-                />
-              </div>
+              <p className="text-xs text-[#475569] text-center">
+                You will be redirected to eBay&apos;s official login page to authorize access—no developer tokens needed.
+              </p>
 
               {ebayLinkStatus && (
                 <div
@@ -946,23 +1030,57 @@ export default function App() {
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="pt-2 border-t border-[#e2e8f0]">
                 <button
                   type="button"
-                  onClick={() => setEbayModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border-2 border-[#cbd5e1] text-sm font-bold text-[#090d16] hover:bg-[#f1f5f9]"
+                  onClick={() => setShowDeveloperTokenForm((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-xs font-bold text-[#475569] hover:text-[#090d16] py-1"
                 >
-                  Cancel
+                  <span>Advanced: Paste OAuth Token Manually</span>
+                  {showDeveloperTokenForm ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
                 </button>
-                <button
-                  type="submit"
-                  disabled={ebayLinking}
-                  className="px-5 py-2.5 rounded-xl bg-[#1d4ed8] text-[#ffffff] text-sm font-bold hover:bg-[#1e40af] disabled:opacity-60"
-                >
-                  {ebayLinking ? 'Connecting...' : 'Save & Link eBay Account'}
-                </button>
+
+                {showDeveloperTokenForm && (
+                  <form onSubmit={handleConnectEbayManual} className="space-y-3 mt-3">
+                    <div>
+                      <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                        eBay OAuth User Access Token *
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={ebayAccessTokenInput}
+                        onChange={(e) => setEbayAccessTokenInput(e.target.value)}
+                        placeholder="v^1.1#i^1#..."
+                        className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-extrabold uppercase text-[#090d16] mb-1">
+                        Refresh Token (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={ebayRefreshTokenInput}
+                        onChange={(e) => setEbayRefreshTokenInput(e.target.value)}
+                        placeholder="v^1.1#i^1#r^1..."
+                        className="w-full px-3 py-2 rounded-xl border-2 border-[#cbd5e1] text-xs font-mono text-[#090d16] focus:outline-none focus:border-[#1d4ed8]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={ebayLinking}
+                      className="w-full py-2.5 rounded-xl bg-[#090d16] text-[#ffffff] text-xs font-bold hover:bg-[#1e293b] disabled:opacity-60"
+                    >
+                      {ebayLinking ? 'Connecting...' : 'Save Token Manually'}
+                    </button>
+                  </form>
+                )}
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
