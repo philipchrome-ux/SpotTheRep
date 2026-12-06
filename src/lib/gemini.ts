@@ -102,7 +102,7 @@ export interface ForensicResult {
 }
 
 export interface AnalyzeParams {
-  title: string;
+  title?: string;
   category?: string;
   condition?: string;
   listingPriceGBP?: number;
@@ -123,12 +123,14 @@ export interface AnalyzeParams {
 
 function getModelFallbackChain(mode: EngineMode): string[] {
   if (mode === 'pro') {
-    return ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+    return ['gemini-2.5-pro', 'gemini-2.5-flash'];
   }
-  return ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  return ['gemini-2.5-flash', 'gemini-2.5-pro'];
 }
 
-async function fetchImageAsInlinePart(url: string): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
+async function fetchImageAsInlinePart(
+  url: string
+): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
   try {
     if (url.startsWith('data:')) {
       const match = url.match(/^data:([^;]+);base64,(.+)$/);
@@ -165,10 +167,16 @@ export async function analyzeItemAuthenticity(params: AnalyzeParams): Promise<Fo
   const allUrls = [...(params.imageDataUrls || []), ...(params.imageUrls || [])].slice(0, 6);
   const imageParts = (await Promise.all(allUrls.map(fetchImageAsInlinePart))).filter(Boolean);
 
+  const suppliedTitle = (params.title || '').trim();
+  const titleLine = suppliedTitle
+    ? suppliedTitle
+    : 'Not supplied — automatically identify the exact brand, model, and edition from the attached photos.';
+
   const promptText = `You are SpotTheRep, a senior luxury, sneaker, watch, card, and designer apparel authentication specialist.
 Inspect the listing details and attached photos carefully and return a strict JSON object with NO markdown fences.
+If no listing title is supplied, automatically detect the exact brand, model, and colorway/edition from the visual evidence in the photos.
 
-Listing Title: ${params.title}
+Listing Title: ${titleLine}
 Category: ${params.category || 'General'}
 Condition: ${params.condition || 'Pre-owned'}
 Asking Price (GBP): £${params.listingPriceGBP ?? 0}
@@ -251,7 +259,7 @@ Return ONLY valid JSON matching this exact structure:
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
-        throw new Error(`Engine error (${res.status}): ${errBody.slice(0, 140)}`);
+        throw new Error(`Engine error (${res.status}): ${errBody.slice(0, 180)}`);
       }
 
       const data = await res.json();
@@ -259,31 +267,45 @@ Return ONLY valid JSON matching this exact structure:
       const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
       const parsed = JSON.parse(cleaned);
 
-      const priceGBP = Number(params.listingPriceGBP) || Number(parsed?.priceAnalysis?.listingPriceGBP) || 0;
+      const priceGBP =
+        Number(params.listingPriceGBP) || Number(parsed?.priceAnalysis?.listingPriceGBP) || 0;
       const isEbay = (params.marketplace || '').toUpperCase().includes('EBAY') || !params.marketplace;
 
       return {
         caseId,
         detailLevel,
-        identifiedItem: parsed.identifiedItem || params.title,
+        identifiedItem: parsed.identifiedItem || suppliedTitle || 'Identified Item',
         marketplaceTag: isEbay ? 'EBAY' : 'MARKETPLACE',
         verdict: parsed.verdict || 'Inconclusive',
         confidencePct: Math.min(99, Math.max(50, Number(parsed.confidencePct) || 85)),
         authenticityScore: Math.min(1000, Math.max(0, Number(parsed.authenticityScore) || 500)),
         summary: parsed.summary || 'Forensic inspection completed.',
         subScores: {
-          visualCraftsmanship: Math.min(400, Math.max(0, Number(parsed?.subScores?.visualCraftsmanship) || 200)),
-          tagAndSerialProvenance: Math.min(250, Math.max(0, Number(parsed?.subScores?.tagAndSerialProvenance) || 125)),
+          visualCraftsmanship: Math.min(
+            400,
+            Math.max(0, Number(parsed?.subScores?.visualCraftsmanship) || 200)
+          ),
+          tagAndSerialProvenance: Math.min(
+            250,
+            Math.max(0, Number(parsed?.subScores?.tagAndSerialProvenance) || 125)
+          ),
           sellerTrust: Math.min(200, Math.max(0, Number(parsed?.subScores?.sellerTrust) || 100)),
-          marketPriceAlignment: Math.min(150, Math.max(0, Number(parsed?.subScores?.marketPriceAlignment) || 75)),
+          marketPriceAlignment: Math.min(
+            150,
+            Math.max(0, Number(parsed?.subScores?.marketPriceAlignment) || 75)
+          ),
         },
         counterfeitThreat: {
           level: parsed?.counterfeitThreat?.level || 'MODERATE',
-          note: parsed?.counterfeitThreat?.note || 'Standard replica vigilance advised for this category.',
+          note:
+            parsed?.counterfeitThreat?.note ||
+            'Standard replica vigilance advised for this category.',
         },
         stolenPhotoCheck: {
           risk: parsed?.stolenPhotoCheck?.risk || 'Low',
-          note: parsed?.stolenPhotoCheck?.note || 'Photos appear consistent with an individual seller listing.',
+          note:
+            parsed?.stolenPhotoCheck?.note ||
+            'Photos appear consistent with an individual seller listing.',
         },
         buyerProtection: {
           ebayAuthenticityGuarantee: Boolean(params.authenticityGuarantee),
@@ -296,26 +318,44 @@ Return ONLY valid JSON matching this exact structure:
         sellerRiskAssessment:
           parsed.sellerRiskAssessment ||
           `Seller ${params.sellerUsername || 'listed'} holds ${params.sellerFeedbackPct ?? 99}% feedback (${params.sellerFeedbackScore ?? 0} reviews). Always verify macro tag details.`,
-        componentBreakdown: Array.isArray(parsed.componentBreakdown) ? parsed.componentBreakdown : [],
+        componentBreakdown: Array.isArray(parsed.componentBreakdown)
+          ? parsed.componentBreakdown
+          : [],
         positiveMarkers: Array.isArray(parsed.positiveMarkers) ? parsed.positiveMarkers : [],
         redFlags: Array.isArray(parsed.redFlags) ? parsed.redFlags : [],
         priceAnalysis: {
           listingPriceGBP: priceGBP,
-          estimatedMarketValueGBP: Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP,
-          rrpGBP: Number(parsed?.priceAnalysis?.rrpGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.4),
-          secondhandLowGBP: Number(parsed?.priceAnalysis?.secondhandLowGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 0.75),
-          secondhandHighGBP: Number(parsed?.priceAnalysis?.secondhandHighGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.2),
-          valueForMoneyScore: Math.min(10, Math.max(1, Number(parsed?.priceAnalysis?.valueForMoneyScore) || 5)),
-          trendPoints: Array.isArray(parsed?.priceAnalysis?.trendPoints) && parsed.priceAnalysis.trendPoints.length >= 4
-            ? parsed.priceAnalysis.trendPoints.map(Number)
-            : [320, 340, 310, 355, 330, 345],
-          recentSoldComps: Array.isArray(parsed?.priceAnalysis?.recentSoldComps) ? parsed.priceAnalysis.recentSoldComps : [],
+          estimatedMarketValueGBP:
+            Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP,
+          rrpGBP:
+            Number(parsed?.priceAnalysis?.rrpGBP) ||
+            Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.4),
+          secondhandLowGBP:
+            Number(parsed?.priceAnalysis?.secondhandLowGBP) ||
+            Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 0.75),
+          secondhandHighGBP:
+            Number(parsed?.priceAnalysis?.secondhandHighGBP) ||
+            Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.2),
+          valueForMoneyScore: Math.min(
+            10,
+            Math.max(1, Number(parsed?.priceAnalysis?.valueForMoneyScore) || 5)
+          ),
+          trendPoints:
+            Array.isArray(parsed?.priceAnalysis?.trendPoints) &&
+            parsed.priceAnalysis.trendPoints.length >= 4
+              ? parsed.priceAnalysis.trendPoints.map(Number)
+              : [320, 340, 310, 355, 330, 345],
+          recentSoldComps: Array.isArray(parsed?.priceAnalysis?.recentSoldComps)
+            ? parsed.priceAnalysis.recentSoldComps
+            : [],
           anomalyAlert: parsed?.priceAnalysis?.anomalyAlert || '',
           assessment: parsed?.priceAnalysis?.assessment || 'Fair Market',
           note: parsed?.priceAnalysis?.note || 'Compare against verified sold listings.',
         },
         imageObservations: Array.isArray(parsed.imageObservations) ? parsed.imageObservations : [],
-        questionsForSeller: Array.isArray(parsed.questionsForSeller) ? parsed.questionsForSeller : [],
+        questionsForSeller: Array.isArray(parsed.questionsForSeller)
+          ? parsed.questionsForSeller
+          : [],
         recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
       };
     } catch (err) {
