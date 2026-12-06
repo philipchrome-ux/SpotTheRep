@@ -1,6 +1,5 @@
 export type CurrencyCode = 'GBP' | 'USD' | 'EUR' | 'AUD' | 'CAD' | 'JPY';
-export type EngineMode = 'flash' | 'pro';
-export type ReportDetailLevel = 'quick' | 'full';
+export type SearchDepth = 1 | 2 | 3;
 
 export interface SupportedCurrency {
   code: CurrencyCode;
@@ -51,7 +50,8 @@ export interface SoldComp {
 
 export interface ForensicResult {
   caseId: string;
-  detailLevel: ReportDetailLevel;
+  consensusCount: number;
+  consensusBadge: string;
   identifiedItem: string;
   marketplaceTag?: string;
   verdict: 'Authentic' | 'Likely Authentic' | 'Inconclusive' | 'High Risk' | 'Likely Counterfeit';
@@ -106,6 +106,7 @@ export interface AnalyzeParams {
   category?: string;
   condition?: string;
   listingPriceGBP?: number;
+  listingUrl?: string;
   sellerUsername?: string;
   sellerFeedbackPct?: number;
   sellerFeedbackScore?: number;
@@ -116,123 +117,119 @@ export interface AnalyzeParams {
   description?: string;
   imageUrls?: string[];
   imageDataUrls?: string[];
-  engineMode?: EngineMode;
-  detailLevel?: ReportDetailLevel;
-  modelPreset?: string;
+  searchDepth?: SearchDepth;
 }
 
-function getModelFallbackChain(): string[] {
-  return ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+interface EngineProfile {
+  model: string;
+  focusRole: string;
+  temperature: number;
 }
 
-function compressDataUrl(dataUrl: string, maxDim = 1280, quality = 0.82): Promise<string> {
+function getEngineProfiles(depth: SearchDepth): EngineProfile[] {
+  const pool: EngineProfile[] = [
+    {
+      model: 'gemini-3.8-flash',
+      focusRole: 'Primary Visual Craftsmanship, Typography & Hardware Specialist',
+      temperature: 0.15,
+    },
+    {
+      model: 'gemini-3.5-flash',
+      focusRole: 'Secondary Label Provenance, Serial Formatting & Era Consistency Auditor',
+      temperature: 0.25,
+    },
+    {
+      model: 'gemini-3.8-flash',
+      focusRole: 'Tertiary Adversarial Counterfeit Tell & Market Anomaly Specialist',
+      temperature: 0.35,
+    },
+  ];
+  return pool.slice(0, Math.max(1, Math.min(3, depth)));
+}
+
+async function compressDataUrl(dataUrl: string, maxDim = 1280, quality = 0.82): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
   return new Promise((resolve) => {
-    const img = new Image();
-    const timer = setTimeout(() => resolve(dataUrl), 3000);
-    img.onload = () => {
-      clearTimeout(timer);
-      try {
+    try {
+      const img = new Image();
+      img.onload = () => {
         let { width, height } = img;
-        if (width <= maxDim && height <= maxDim && dataUrl.length < 350_000) {
-          resolve(dataUrl);
-          return;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
         }
-        const scale = Math.min(1, maxDim / Math.max(width, height));
-        width = Math.round(width * scale);
-        height = Math.round(height * scale);
-
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(dataUrl);
+          const fallback = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+          resolve(fallback ? { inlineData: { mimeType: fallback[1], data: fallback[2] } } : null);
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      } catch {
-        resolve(dataUrl);
-      }
-    };
-    img.onerror = () => {
-      clearTimeout(timer);
-      resolve(dataUrl);
-    };
-    img.src = dataUrl;
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        const match = compressed.match(/^data:([^;]+);base64,(.+)$/);
+        resolve(match ? { inlineData: { mimeType: match[1], data: match[2] } } : null);
+      };
+      img.onerror = () => {
+        const fallback = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+        resolve(fallback ? { inlineData: { mimeType: fallback[1], data: fallback[2] } } : null);
+      };
+      img.src = dataUrl;
+    } catch {
+      resolve(null);
+    }
   });
 }
 
-async function fetchImageAsInlinePart(
-  url: string
-): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
+async function fetchImageAsInlinePart(url: string): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
   try {
     if (url.startsWith('data:')) {
-      const compressed = await compressDataUrl(url);
-      const match = compressed.match(/^data:([^;]+);base64,(.+)$/);
-      if (!match) return null;
-      return { inlineData: { mimeType: match[1], data: match[2] } };
+      return await compressDataUrl(url);
     }
-
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 10000);
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timer);
-
     if (!res.ok) return null;
     const blob = await res.blob();
-    const rawDataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
+    const reader = new FileReader();
+    const asDataUrl: string = await new Promise((resolve, reject) => {
       reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Read failed'));
+      reader.onerror = () => reject(new Error('Read error'));
       reader.readAsDataURL(blob);
     });
-
-    const compressed = await compressDataUrl(rawDataUrl);
-    const match = compressed.match(/^data:([^;]+);base64,(.+)$/);
-    if (!match) return null;
-    return { inlineData: { mimeType: match[1], data: match[2] } };
+    return await compressDataUrl(asDataUrl);
   } catch {
     return null;
   }
 }
 
-export async function analyzeItemAuthenticity(params: AnalyzeParams): Promise<ForensicResult> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('Missing VITE_GEMINI_API_KEY in environment variables.');
-  }
+async function executeSingleEnginePass(
+  apiKey: string,
+  profile: EngineProfile,
+  params: AnalyzeParams,
+  imageParts: Array<{ inlineData: { mimeType: string; data: string } }>
+): Promise<any> {
+  const promptText = `You are a senior luxury, sneaker, watch, card, electronics, and designer apparel authentication specialist acting as: ${profile.focusRole}.
+Inspect all listing details and attached photos carefully. If no item title is provided, identify the exact brand, model, and colorway directly from the photos or URL.
+Return ONLY a valid JSON object with NO markdown fences.
 
-  const detailLevel: ReportDetailLevel = params.detailLevel || 'full';
-  const models = getModelFallbackChain();
-  const caseId = `STR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-  const allUrls = [...(params.imageDataUrls || []), ...(params.imageUrls || [])].slice(0, 8);
-  const imageParts = (await Promise.all(allUrls.map(fetchImageAsInlinePart))).filter(Boolean);
-
-  if (allUrls.length > 0 && imageParts.length === 0) {
-    throw new Error(
-      'Could not read the listing photo due to image protection. Take a screenshot of the item and upload it directly in SpotCheck.'
-    );
-  }
-
-  const titleHint = params.title?.trim()
-    ? params.title.trim()
-    : 'Not provided — automatically identify the exact brand, model, colorway, and category from the attached images.';
-
-  const promptText = `You are SpotTheRep, a senior luxury, sneaker, watch, card, electronics, and designer apparel authentication specialist.
-Inspect the listing details and attached photos carefully and return a strict JSON object with NO markdown fences.
-
-Listing Title / Hint: ${titleHint}
-Category: ${params.category || 'Auto-detect from images'}
+Listing Title: ${params.title || 'Auto-detect from photos / URL'}
+Listing URL: ${params.listingUrl || 'Not provided'}
+Category: ${params.category || 'General'}
 Condition: ${params.condition || 'Pre-owned'}
 Asking Price (GBP): £${params.listingPriceGBP ?? 0}
 Marketplace: ${params.marketplace || 'EBAY_GB'}
 Seller: ${params.sellerUsername || 'Unknown'} (${params.sellerFeedbackPct ?? 99}% positive, ${params.sellerFeedbackScore ?? 0} feedback)
 eBay Authenticity Guarantee: ${params.authenticityGuarantee ? 'Yes' : 'No'}
 Returns Accepted: ${params.returnsAccepted ? 'Yes' : 'No'}
-${params.modelPreset ? `Target Model Rulebook: ${params.modelPreset}` : ''}
-${params.description ? `Notes/Description: ${params.description}` : ''}
+${params.description ? `Seller Claims / Notes: ${params.description}` : ''}
 
 Return ONLY valid JSON matching this exact structure:
 {
@@ -262,21 +259,21 @@ Return ONLY valid JSON matching this exact structure:
     { "component": "PRIMARY LOGO / HARDWARE / PRINT", "status": "Pass" | "Warning" | "Fail", "detail": "Specific observation" },
     { "component": "MATERIAL & CONSTRUCTION", "status": "Pass" | "Warning" | "Fail", "detail": "Specific observation" }
   ],
-  "positiveMarkers": ["Specific verified authentic marker 1", "Specific verified marker 2"],
+  "positiveMarkers": ["Specific verified authentic marker 1", "Specific verified authentic marker 2"],
   "redFlags": ["Specific counterfeit tell or concern 1", "Specific concern 2"],
   "priceAnalysis": {
     "listingPriceGBP": ${Number(params.listingPriceGBP) || 0},
-    "estimatedMarketValueGBP": number,
-    "rrpGBP": number,
-    "secondhandLowGBP": number,
-    "secondhandHighGBP": number,
-    "valueForMoneyScore": 1-10,
-    "trendPoints": [6 realistic monthly GBP price points],
+    "estimatedMarketValueGBP": 0,
+    "rrpGBP": 0,
+    "secondhandLowGBP": 0,
+    "secondhandHighGBP": 0,
+    "valueForMoneyScore": 5,
+    "trendPoints": [310, 330, 315, 345, 335, 350],
     "recentSoldComps": [
-      { "title": "Comparable sold listing 1", "priceGBP": number, "date": "Recent" },
-      { "title": "Comparable sold listing 2", "priceGBP": number, "date": "Recent" }
+      { "title": "Comparable sold listing 1", "priceGBP": 0, "date": "Recent" },
+      { "title": "Comparable sold listing 2", "priceGBP": 0, "date": "Recent" }
     ],
-    "anomalyAlert": "Optional warning string if asking price is suspiciously below market value, or empty string",
+    "anomalyAlert": "",
     "assessment": "Fair Market" | "Underpriced / Suspicious" | "Overpriced" | "Unknown",
     "note": "Brief market comparison note"
   },
@@ -285,15 +282,16 @@ Return ONLY valid JSON matching this exact structure:
   "recommendations": ["Actionable next step 1", "Actionable next step 2"]
 }`;
 
-  let lastError: Error | null = null;
+  const fallbackModels = [profile.model, 'gemini-3.5-flash'];
+  let lastErr: Error | null = null;
 
-  for (const model of models) {
+  for (const modelName of fallbackModels) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -301,93 +299,208 @@ Return ONLY valid JSON matching this exact structure:
           body: JSON.stringify({
             contents: [{ parts: [{ text: promptText }, ...imageParts] }],
             generationConfig: {
-              temperature: 0.2,
+              temperature: profile.temperature,
               responseMimeType: 'application/json',
             },
           }),
         }
       );
 
-      clearTimeout(timer);
+      clearTimeout(timeoutId);
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
-        throw new Error(`Engine error (${res.status}): ${errBody.slice(0, 140)}`);
+        throw new Error(`Forensic engine unavailable (${res.status}): ${errBody.slice(0, 120)}`);
       }
 
       const data = await res.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-      const parsed = JSON.parse(cleaned);
-
-      const priceGBP = Number(params.listingPriceGBP) || Number(parsed?.priceAnalysis?.listingPriceGBP) || 0;
-      const isEbay = (params.marketplace || '').toUpperCase().includes('EBAY') || !params.marketplace;
-
-      return {
-        caseId,
-        detailLevel,
-        identifiedItem: parsed.identifiedItem || params.title || 'Inspected Item',
-        marketplaceTag: isEbay ? 'EBAY' : 'MARKETPLACE',
-        verdict: parsed.verdict || 'Inconclusive',
-        confidencePct: Math.min(99, Math.max(50, Number(parsed.confidencePct) || 85)),
-        authenticityScore: Math.min(1000, Math.max(0, Number(parsed.authenticityScore) || 500)),
-        summary: parsed.summary || 'Forensic inspection completed.',
-        subScores: {
-          visualCraftsmanship: Math.min(400, Math.max(0, Number(parsed?.subScores?.visualCraftsmanship) || 200)),
-          tagAndSerialProvenance: Math.min(250, Math.max(0, Number(parsed?.subScores?.tagAndSerialProvenance) || 125)),
-          sellerTrust: Math.min(200, Math.max(0, Number(parsed?.subScores?.sellerTrust) || 100)),
-          marketPriceAlignment: Math.min(150, Math.max(0, Number(parsed?.subScores?.marketPriceAlignment) || 75)),
-        },
-        counterfeitThreat: {
-          level: parsed?.counterfeitThreat?.level || 'MODERATE',
-          note: parsed?.counterfeitThreat?.note || 'Standard replica vigilance advised for this category.',
-        },
-        stolenPhotoCheck: {
-          risk: parsed?.stolenPhotoCheck?.risk || 'Low',
-          note: parsed?.stolenPhotoCheck?.note || 'Photos appear consistent with an individual seller listing.',
-        },
-        buyerProtection: {
-          ebayAuthenticityGuarantee: Boolean(params.authenticityGuarantee),
-          ebayMoneyBackGuarantee: isEbay,
-          vintedVerification: false,
-          section75Applies: priceGBP >= 100,
-          advice:
-            'eBay Money Back Guarantee applies to standard purchases, while UK credit card payments over £100 provide Section 75 protection. Never pay via PayPal Friends & Family or bank transfer.',
-        },
-        sellerRiskAssessment:
-          parsed.sellerRiskAssessment ||
-          `Seller ${params.sellerUsername || 'listed'} holds ${params.sellerFeedbackPct ?? 99}% feedback (${params.sellerFeedbackScore ?? 0} reviews). Always verify macro tag details.`,
-        componentBreakdown: Array.isArray(parsed.componentBreakdown) ? parsed.componentBreakdown : [],
-        positiveMarkers: Array.isArray(parsed.positiveMarkers) ? parsed.positiveMarkers : [],
-        redFlags: Array.isArray(parsed.redFlags) ? parsed.redFlags : [],
-        priceAnalysis: {
-          listingPriceGBP: priceGBP,
-          estimatedMarketValueGBP: Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP,
-          rrpGBP: Number(parsed?.priceAnalysis?.rrpGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.4),
-          secondhandLowGBP: Number(parsed?.priceAnalysis?.secondhandLowGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 0.75),
-          secondhandHighGBP: Number(parsed?.priceAnalysis?.secondhandHighGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.2),
-          valueForMoneyScore: Math.min(10, Math.max(1, Number(parsed?.priceAnalysis?.valueForMoneyScore) || 5)),
-          trendPoints: Array.isArray(parsed?.priceAnalysis?.trendPoints) && parsed.priceAnalysis.trendPoints.length >= 4
-            ? parsed.priceAnalysis.trendPoints.map(Number)
-            : [320, 340, 310, 355, 330, 345],
-          recentSoldComps: Array.isArray(parsed?.priceAnalysis?.recentSoldComps) ? parsed.priceAnalysis.recentSoldComps : [],
-          anomalyAlert: parsed?.priceAnalysis?.anomalyAlert || '',
-          assessment: parsed?.priceAnalysis?.assessment || 'Fair Market',
-          note: parsed?.priceAnalysis?.note || 'Compare against verified sold listings.',
-        },
-        imageObservations: Array.isArray(parsed.imageObservations) ? parsed.imageObservations : [],
-        questionsForSeller: Array.isArray(parsed.questionsForSeller) ? parsed.questionsForSeller : [],
-        recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
-      };
+      return JSON.parse(cleaned);
     } catch (err: any) {
-      clearTimeout(timer);
+      clearTimeout(timeoutId);
       if (err?.name === 'AbortError') {
-        lastError = new Error(`Request timed out on ${model}. Try fewer photos or check your connection.`);
+        lastErr = new Error('Forensic inspection timed out. Please retry with fewer or clearer photos.');
       } else {
-        lastError = err instanceof Error ? err : new Error('Forensic scan failed');
+        lastErr = err instanceof Error ? err : new Error('Forensic engine pass failed.');
       }
     }
   }
 
-  throw lastError || new Error('All AI forensic engines were unavailable. Please retry.');
+  throw lastErr || new Error('Forensic engine pass failed.');
+}
+
+function dedupeStrings(lists: string[][]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const clean = String(item || '').trim();
+      const key = clean.toLowerCase();
+      if (clean && !seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
+export async function analyzeItemAuthenticity(params: AnalyzeParams): Promise<ForensicResult> {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('Missing API configuration in environment variables.');
+  }
+
+  const depth: SearchDepth = params.searchDepth || 1;
+  const profiles = getEngineProfiles(depth);
+  const caseId = `STR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  const allUrls = [...(params.imageDataUrls || []), ...(params.imageUrls || [])].slice(0, 6);
+  const resolvedParts = await Promise.all(allUrls.map(fetchImageAsInlinePart));
+  const imageParts = resolvedParts.filter(
+    (p): p is { inlineData: { mimeType: string; data: string } } => p !== null
+  );
+
+  const settled = await Promise.allSettled(
+    profiles.map((profile) => executeSingleEnginePass(apiKey, profile, params, imageParts))
+  );
+
+  const successful = settled
+    .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
+    .map((r) => r.value);
+
+  if (successful.length === 0) {
+    const firstRejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    throw firstRejected?.reason || new Error('Forensic verification could not be completed. Please retry.');
+  }
+
+  const primary = successful[0];
+  const count = successful.length;
+
+  const avgScore = Math.round(
+    successful.reduce((acc, r) => acc + (Number(r.authenticityScore) || 500), 0) / count
+  );
+  const avgConfidence = Math.round(
+    successful.reduce((acc, r) => acc + (Number(r.confidencePct) || 80), 0) / count
+  );
+
+  const avgVisual = Math.round(
+    successful.reduce((acc, r) => acc + (Number(r?.subScores?.visualCraftsmanship) || 200), 0) / count
+  );
+  const avgTag = Math.round(
+    successful.reduce((acc, r) => acc + (Number(r?.subScores?.tagAndSerialProvenance) || 125), 0) / count
+  );
+  const avgSeller = Math.round(
+    successful.reduce((acc, r) => acc + (Number(r?.subScores?.sellerTrust) || 100), 0) / count
+  );
+  const avgMarket = Math.round(
+    successful.reduce((acc, r) => acc + (Number(r?.subScores?.marketPriceAlignment) || 75), 0) / count
+  );
+
+  const verdict: ForensicResult['verdict'] =
+    avgScore >= 820
+      ? 'Authentic'
+      : avgScore >= 700
+      ? 'Likely Authentic'
+      : avgScore >= 480
+      ? 'Inconclusive'
+      : avgScore >= 300
+      ? 'High Risk'
+      : 'Likely Counterfeit';
+
+  const priceGBP =
+    Number(params.listingPriceGBP) || Number(primary?.priceAnalysis?.listingPriceGBP) || 0;
+  const isEbay =
+    (params.marketplace || '').toUpperCase().includes('EBAY') ||
+    (params.listingUrl || '').toLowerCase().includes('ebay') ||
+    !params.marketplace;
+
+  const estMarket =
+    Math.round(
+      successful.reduce(
+        (acc, r) => acc + (Number(r?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP),
+        0
+      ) / count
+    ) || priceGBP;
+
+  const consensusBadge =
+    count === 1
+      ? '1-Engine Scan'
+      : count === 2
+      ? '2-Engine Cross-Check'
+      : '3-Engine Deep Consensus';
+
+  return {
+    caseId,
+    consensusCount: count,
+    consensusBadge,
+    identifiedItem: primary.identifiedItem || params.title || 'Inspected Item',
+    marketplaceTag: isEbay ? 'EBAY' : 'MARKETPLACE',
+    verdict,
+    confidencePct: Math.min(99, Math.max(50, avgConfidence)),
+    authenticityScore: Math.min(1000, Math.max(0, avgScore)),
+    summary: primary.summary || 'Forensic inspection completed.',
+    subScores: {
+      visualCraftsmanship: Math.min(400, Math.max(0, avgVisual)),
+      tagAndSerialProvenance: Math.min(250, Math.max(0, avgTag)),
+      sellerTrust: Math.min(200, Math.max(0, avgSeller)),
+      marketPriceAlignment: Math.min(150, Math.max(0, avgMarket)),
+    },
+    counterfeitThreat: {
+      level: primary?.counterfeitThreat?.level || 'MODERATE',
+      note:
+        primary?.counterfeitThreat?.note ||
+        'Standard replica vigilance advised for this category.',
+    },
+    stolenPhotoCheck: {
+      risk: primary?.stolenPhotoCheck?.risk || 'Low',
+      note:
+        primary?.stolenPhotoCheck?.note ||
+        'Photos appear consistent with an individual seller listing.',
+    },
+    buyerProtection: {
+      ebayAuthenticityGuarantee: Boolean(params.authenticityGuarantee),
+      ebayMoneyBackGuarantee: isEbay,
+      vintedVerification: (params.listingUrl || '').toLowerCase().includes('vinted'),
+      section75Applies: priceGBP >= 100,
+      advice:
+        'eBay Money Back Guarantee applies to standard purchases, while UK credit card payments over £100 provide Section 75 protection. Never pay via PayPal Friends & Family or bank transfer.',
+    },
+    sellerRiskAssessment:
+      primary.sellerRiskAssessment ||
+      `Seller ${params.sellerUsername || 'listed'} holds ${params.sellerFeedbackPct ?? 99}% feedback (${params.sellerFeedbackScore ?? 0} reviews). Always verify macro tag details.`,
+    componentBreakdown: Array.isArray(primary.componentBreakdown) ? primary.componentBreakdown : [],
+    positiveMarkers: dedupeStrings(successful.map((r) => r.positiveMarkers)),
+    redFlags: dedupeStrings(successful.map((r) => r.redFlags)),
+    priceAnalysis: {
+      listingPriceGBP: priceGBP,
+      estimatedMarketValueGBP: estMarket,
+      rrpGBP:
+        Number(primary?.priceAnalysis?.rrpGBP) || Math.round(estMarket * 1.4),
+      secondhandLowGBP:
+        Number(primary?.priceAnalysis?.secondhandLowGBP) || Math.round(estMarket * 0.75),
+      secondhandHighGBP:
+        Number(primary?.priceAnalysis?.secondhandHighGBP) || Math.round(estMarket * 1.2),
+      valueForMoneyScore: Math.min(
+        10,
+        Math.max(1, Number(primary?.priceAnalysis?.valueForMoneyScore) || 5)
+      ),
+      trendPoints:
+        Array.isArray(primary?.priceAnalysis?.trendPoints) &&
+        primary.priceAnalysis.trendPoints.length >= 4
+          ? primary.priceAnalysis.trendPoints.map(Number)
+          : [320, 340, 310, 355, 330, 345],
+      recentSoldComps: Array.isArray(primary?.priceAnalysis?.recentSoldComps)
+        ? primary.priceAnalysis.recentSoldComps
+        : [],
+      anomalyAlert: primary?.priceAnalysis?.anomalyAlert || '',
+      assessment: primary?.priceAnalysis?.assessment || 'Fair Market',
+      note: primary?.priceAnalysis?.note || 'Compare against verified sold listings.',
+    },
+    imageObservations: dedupeStrings(successful.map((r) => r.imageObservations)),
+    questionsForSeller: dedupeStrings(successful.map((r) => r.questionsForSeller)).slice(0, 5),
+    recommendations: dedupeStrings(successful.map((r) => r.recommendations)).slice(0, 5),
+  };
 }
