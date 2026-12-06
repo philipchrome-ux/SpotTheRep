@@ -155,9 +155,9 @@ const FORENSIC_SCHEMA = {
 
 function getModelFallbackChain(mode: EngineMode): string[] {
   if (mode === 'pro') {
-    return ['gemini-3.5-pro', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+    return ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash'];
   }
-  return ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.0-flash'];
+  return ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
 }
 
 async function generateWithFallback(
@@ -196,7 +196,6 @@ async function generateWithFallback(
       if (!isModelNotFound) {
         throw err;
       }
-      // Otherwise continue to the next model in the fallback chain
     }
   }
 
