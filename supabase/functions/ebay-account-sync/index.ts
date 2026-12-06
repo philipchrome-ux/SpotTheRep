@@ -8,10 +8,7 @@ const EBAY_API_BASE = 'https://api.ebay.com';
 const EBAY_AUTH_BASE = 'https://auth.ebay.com/oauth2/authorize';
 const EBAY_TOKEN_URL = 'https://api.ebay.com/identity/v1/oauth2/token';
 
-const OAUTH_SCOPES = [
-  'https://api.ebay.com/oauth/api_scope',
-  'https://api.ebay.com/oauth/api_scope/buy.offer.auction',
-].join(' ');
+const OAUTH_SCOPES = 'https://api.ebay.com/oauth/api_scope';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
@@ -53,7 +50,6 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const { action } = body;
 
-    // 1. Generate 1-Click eBay OAuth Consent URL
     if (action === 'get_oauth_url') {
       const clientId = Deno.env.get('EBAY_CLIENT_ID')?.trim();
       const ruName = Deno.env.get('EBAY_RU_NAME')?.trim();
@@ -76,7 +72,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 2. Exchange ?code=... from eBay redirect for Access & Refresh Tokens
     if (action === 'exchange_code') {
       const clientId = Deno.env.get('EBAY_CLIENT_ID')?.trim();
       const clientSecret = Deno.env.get('EBAY_CLIENT_SECRET')?.trim();
@@ -121,7 +116,6 @@ Deno.serve(async (req: Request) => {
           if (idJson?.username) ebayUsername = idJson.username;
         }
       } catch {
-        // Identity scope optional; fallback username is used
       }
 
       const marketplace = body.marketplace || 'EBAY_GB';
@@ -155,7 +149,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 3. Manual Token Fallback
     if (action === 'connect_token') {
       const accessToken = body.accessToken || body.access_token;
       const refreshToken = body.refreshToken || body.refresh_token || null;
@@ -191,7 +184,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 4. Load Saved eBay Token for Sync / Bidding
     const connRes = await fetch(
       `${supabaseUrl}/rest/v1/ebay_connections?user_id=eq.${encodeURIComponent(user.id)}&select=*`,
       { headers: dbHeaders }
@@ -212,7 +204,6 @@ Deno.serve(async (req: Request) => {
       'Content-Type': 'application/json',
     };
 
-    // 5. Sync Active Bids
     if (action === 'sync_all') {
       const items: any[] = [];
       const bidRes = await fetch(`${EBAY_API_BASE}/buy/offer/v1_beta/bidding`, {
@@ -252,7 +243,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 6. Place Proxy Bid
     if (action === 'place_bid') {
       const targetItemId = body.itemId || body.item_id;
       const bidValue = body.amount ?? body.max_bid_amount;
