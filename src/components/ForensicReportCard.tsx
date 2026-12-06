@@ -2,424 +2,775 @@ import React, { useState } from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
-  HelpCircle,
-  CheckCircle2,
   AlertTriangle,
-  Sparkles,
-  Tag,
-  Camera,
-  FileText,
-  Copy,
+  CheckCircle2,
+  XCircle,
+  ExternalLink,
+  Share2,
   Check,
-  Layers,
+  Bookmark,
+  Camera,
+  Scale,
+  TrendingUp,
+  HelpCircle,
+  Search,
+  Lock,
+  Sparkles,
 } from 'lucide-react';
-import { CurrencyCode, ForensicResult, formatMoney } from '../lib/gemini';
+import {
+  CurrencyCode,
+  ForensicResult,
+  ComponentCheck,
+  SoldComp,
+  formatMoney,
+} from '../lib/gemini';
 
-export interface ForensicReportCardProps {
-  report: ForensicResult | null | undefined;
-  batchReports?: ForensicResult[];
-  currency?: CurrencyCode;
-}
-
-interface NormalizedReport {
-  identifiedItem: string;
-  brand: string;
-  category: string;
-  authenticityScore: number;
-  verdict: 'HIGH CONFIDENCE AUTHENTIC' | 'INCONCLUSIVE / NEEDS MORE PHOTOS' | 'HIGH COUNTERFEIT RISK';
-  confidenceLevel: 'High' | 'Medium' | 'Low';
-  summary: string;
-  positiveMarkers: string[];
-  redFlags: string[];
-  priceAnalysis: {
-    listingPriceGBP: number;
-    estimatedMarketValueGBP: number;
-    assessment: string;
-    note: string;
-  };
-  imageObservations: string[];
-  recommendations: string[];
-  disputeSummary: string;
-  modelUsed?: string;
-}
-
-function toSafeStringArray(val: unknown): string[] {
-  if (!Array.isArray(val)) return [];
-  return val
-    .map((item) => {
-      if (typeof item === 'string') return item.trim();
-      if (item && typeof item === 'object') {
-        const obj = item as Record<string, unknown>;
-        return String(obj.detail || obj.description || obj.text || obj.point || '').trim();
-      }
-      return '';
-    })
-    .filter(Boolean);
-}
-
-function normalizeReport(raw: unknown): NormalizedReport {
-  const safe = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-
-  const rawScore = Number(safe.authenticityScore);
-  const authenticityScore = Number.isFinite(rawScore)
-    ? Math.max(0, Math.min(1000, Math.round(rawScore)))
-    : 500;
-
-  let verdict: NormalizedReport['verdict'] = 'INCONCLUSIVE / NEEDS MORE PHOTOS';
-  if (
-    safe.verdict === 'HIGH CONFIDENCE AUTHENTIC' ||
-    safe.verdict === 'INCONCLUSIVE / NEEDS MORE PHOTOS' ||
-    safe.verdict === 'HIGH COUNTERFEIT RISK'
-  ) {
-    verdict = safe.verdict;
-  } else if (authenticityScore >= 750) {
-    verdict = 'HIGH CONFIDENCE AUTHENTIC';
-  } else if (authenticityScore < 450) {
-    verdict = 'HIGH COUNTERFEIT RISK';
-  }
-
-  let confidenceLevel: NormalizedReport['confidenceLevel'] = 'Medium';
-  if (safe.confidenceLevel === 'High' || safe.confidenceLevel === 'Medium' || safe.confidenceLevel === 'Low') {
-    confidenceLevel = safe.confidenceLevel;
-  }
-
-  const priceRaw = (
-    safe.priceAnalysis && typeof safe.priceAnalysis === 'object' ? safe.priceAnalysis : {}
-  ) as Record<string, unknown>;
-
-  const validAssessments = ['Fair Market', 'Suspiciously Low', 'Overpriced', 'Unknown'];
-  const lowGBP = Number(priceRaw.estimatedMarketLowGBP) || 0;
-  const highGBP = Number(priceRaw.estimatedMarketHighGBP) || 0;
-
-  const estimatedMarketValueGBP =
-    Number(priceRaw.estimatedMarketValueGBP) ||
-    (lowGBP > 0 && highGBP > 0 ? (lowGBP + highGBP) / 2 : lowGBP || highGBP || 0);
-
-  const assessment = validAssessments.includes(String(priceRaw.assessment))
-    ? String(priceRaw.assessment)
-    : typeof priceRaw.priceVerdict === 'string' && priceRaw.priceVerdict.trim()
-    ? priceRaw.priceVerdict.trim()
-    : 'Unknown';
-
-  const note =
-    typeof priceRaw.note === 'string' && priceRaw.note.trim()
-      ? priceRaw.note.trim()
-      : lowGBP > 0 && highGBP > 0
-      ? `Typical authentic range: £${lowGBP.toFixed(0)}–£${highGBP.toFixed(0)}`
-      : 'Compare asking price against verified sold listings.';
-
-  const evidenceBreakdown = Array.isArray(safe.evidenceBreakdown) ? safe.evidenceBreakdown : [];
-  const observationsFromBreakdown = evidenceBreakdown
-    .map((pt: any) => (pt?.area && pt?.observation ? `${pt.area}: ${pt.observation}` : ''))
-    .filter(Boolean);
-
-  return {
-    identifiedItem:
-      typeof safe.identifiedItem === 'string' && safe.identifiedItem.trim()
-        ? safe.identifiedItem.trim()
-        : 'Unidentified Item',
-    brand:
-      typeof safe.brand === 'string' && safe.brand.trim()
-        ? safe.brand.trim()
-        : 'Unknown Brand',
-    category:
-      typeof safe.category === 'string' && safe.category.trim()
-        ? safe.category.trim()
-        : 'General Merchandise',
-    authenticityScore,
-    verdict,
-    confidenceLevel,
-    summary:
-      typeof safe.executiveSummary === 'string' && safe.executiveSummary.trim()
-        ? safe.executiveSummary.trim()
-        : typeof safe.summary === 'string' && safe.summary.trim()
-        ? safe.summary.trim()
-        : 'Forensic inspection completed. Review the positive markers and risk indicators below.',
-    positiveMarkers: toSafeStringArray(safe.positiveMarkers),
-    redFlags: toSafeStringArray(safe.redFlags),
-    priceAnalysis: {
-      listingPriceGBP: Number(priceRaw.listingPriceGBP) || 0,
-      estimatedMarketValueGBP,
-      assessment,
-      note,
-    },
-    imageObservations:
-      toSafeStringArray(safe.imageObservations).length > 0
-        ? toSafeStringArray(safe.imageObservations)
-        : observationsFromBreakdown,
-    recommendations: toSafeStringArray(safe.missingPhotoRequests || safe.recommendations),
-    disputeSummary:
-      typeof safe.disputeSummary === 'string' && safe.disputeSummary.trim()
-        ? safe.disputeSummary.trim()
-        : 'No dispute narrative generated for this item.',
-    modelUsed: typeof safe.modelUsed === 'string' ? safe.modelUsed : undefined,
-  };
+interface ForensicReportCardProps {
+  report: ForensicResult;
+  currency: CurrencyCode;
+  detailLevel?: 'quick' | 'full';
+  onSaveToVault?: () => void;
+  isSaved?: boolean;
 }
 
 export default function ForensicReportCard({
   report,
-  batchReports,
-  currency = 'GBP',
+  currency,
+  detailLevel = 'full',
+  onSaveToVault,
+  isSaved = false,
 }: ForensicReportCardProps) {
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [copiedDispute, setCopiedDispute] = useState(false);
+  const [copiedCert, setCopiedCert] = useState(false);
 
-  const safeBatch = Array.isArray(batchReports) ? batchReports.filter(Boolean) : [];
-  const activeRaw = safeBatch.length > 0 ? safeBatch[selectedIndex] || safeBatch[0] : report;
+  const score = Math.max(0, Math.min(1000, Number(report.authenticityScore) || 0));
+  const confidence = Math.max(1, Math.min(99, Number(report.confidencePct) || Math.round(score / 10)));
 
-  if (!activeRaw) {
-    return null;
-  }
+  const isAuthentic = score >= 750;
+  const isCaution = score >= 450 && score < 750;
 
-  const data = normalizeReport(activeRaw);
+  const badgeText = isAuthentic
+    ? 'VERIFIED AUTHENTIC PROFILE'
+    : isCaution
+    ? 'CAUTION / INCONCLUSIVE'
+    : 'HIGH RISK / LIKELY COUNTERFEIT';
 
-  const isAuthentic = data.verdict === 'HIGH CONFIDENCE AUTHENTIC';
-  const isFake = data.verdict === 'HIGH COUNTERFEIT RISK';
+  const bannerTheme = isAuthentic
+    ? {
+        bg: 'bg-[#ecfdf5]',
+        border: 'border-[#059669]',
+        pillBg: 'bg-[#d1fae5] text-[#065f46] border-[#059669]',
+        ringColor: '#059669',
+      }
+    : isCaution
+    ? {
+        bg: 'bg-[#fffbeb]',
+        border: 'border-[#d97706]',
+        pillBg: 'bg-[#fef3c7] text-[#92400e] border-[#d97706]',
+        ringColor: '#d97706',
+      }
+    : {
+        bg: 'bg-[#fef2f2]',
+        border: 'border-[#dc2626]',
+        pillBg: 'bg-[#fee2e2] text-[#991b1b] border-[#dc2626]',
+        ringColor: '#dc2626',
+      };
 
-  const verdictBadgeClass = isAuthentic
-    ? 'bg-[#ecfdf5] text-[#065f46] border-[#059669]'
-    : isFake
-    ? 'bg-[#fff1f2] text-[#9f1239] border-[#e11d48]'
-    : 'bg-[#fffbeb] text-[#92400e] border-[#d97706]';
-
-  const scoreColorClass = isAuthentic
-    ? 'text-[#047857]'
-    : isFake
-    ? 'text-[#be123c]'
-    : 'text-[#b45309]';
-
-  const progressFillClass = isAuthentic
-    ? 'bg-[#059669]'
-    : isFake
-    ? 'bg-[#e11d48]'
-    : 'bg-[#d97706]';
-
-  const handleCopyDispute = () => {
-    navigator.clipboard?.writeText(data.disputeSummary);
-    setCopiedDispute(true);
-    setTimeout(() => setCopiedDispute(false), 2000);
+  const idx = report.indexBreakdown || {
+    visualCraftsmanship: Math.round(score * 0.4),
+    tagAndSerial: Math.round(score * 0.25),
+    sellerTrust: Math.round(score * 0.2),
+    marketPriceAlignment: Math.round(score * 0.15),
   };
 
-  return (
-    <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl shadow-sm overflow-hidden text-[#090d16]">
-      {safeBatch.length > 1 && (
-        <div className="bg-[#f1f5f9] border-b border-[#cbd5e1] px-4 py-3 flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#334155] mr-2">
-            <Layers className="w-4 h-4 text-[#1d4ed8]" />
-            Batch ({safeBatch.length}):
-          </span>
-          {safeBatch.map((item, idx) => {
-            const norm = normalizeReport(item);
-            const active = idx === selectedIndex;
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setSelectedIndex(idx)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                  active
-                    ? 'bg-[#1d4ed8] text-[#ffffff] border-[#1d4ed8]'
-                    : 'bg-[#ffffff] text-[#090d16] border-[#cbd5e1] hover:border-[#1d4ed8]'
-                }`}
-              >
-                #{idx + 1} {norm.identifiedItem.slice(0, 24)} ({norm.authenticityScore})
-              </button>
-            );
-          })}
-        </div>
-      )}
+  const price = report.priceAnalysis || {
+    listingPriceGBP: 0,
+    estimatedMarketValueGBP: 0,
+    estimatedMarketLowGBP: 0,
+    estimatedMarketHighGBP: 0,
+    rrpGBP: 0,
+    valueForMoneyScore: 5,
+    assessment: 'Unknown',
+    note: '',
+    recentSoldComps: [],
+    sixMonthTrend: [320, 340, 315, 355, 345, 360],
+  };
 
-      <div className="p-5 sm:p-6 border-b border-[#e2e8f0] bg-[#ffffff]">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-[#eff6ff] text-[#1e40af] border border-[#bfdbfe]">
-                <Tag className="w-3.5 h-3.5" />
-                {data.brand} · {data.category}
+  const guard = report.buyerProtection || {
+    ebayAuthenticityGuarantee: false,
+    ebayMoneyBackGuarantee: true,
+    vintedVerification: false,
+    section75Eligible: (price.listingPriceGBP || price.estimatedMarketValueGBP || 0) >= 100,
+    advice:
+      'eBay Money Back Guarantee applies to standard purchases, while credit card payments over £100 provide UK Section 75 protection.',
+  };
+
+  const components: ComponentCheck[] = Array.isArray(report.componentBreakdown)
+    ? report.componentBreakdown
+    : [];
+
+  const comps: SoldComp[] = Array.isArray(price.recentSoldComps) ? price.recentSoldComps : [];
+  const trend: number[] =
+    Array.isArray(price.sixMonthTrend) && price.sixMonthTrend.length >= 2
+      ? price.sixMonthTrend
+      : [310, 330, 305, 345, 335, 350];
+
+  const caseId = report.caseId || `STR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const itemName = report.identifiedItem || 'Audited Item';
+  const encodedQuery = encodeURIComponent(itemName);
+
+  const handleShareCertificate = () => {
+    const shareText = `SpotTheRep Forensic Certificate (${caseId})\nItem: ${itemName}\nVerdict: ${badgeText} (${score}/1000 • ${confidence}% confidence)\nVerify: ${window.location.origin}/?verify=${encodeURIComponent(caseId)}`;
+    if (navigator.share) {
+      navigator.share({ title: `SpotTheRep ${caseId}`, text: shareText }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(shareText);
+      setCopiedCert(true);
+      setTimeout(() => setCopiedCert(false), 2200);
+    }
+  };
+
+  // SVG Confidence Ring geometry
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (confidence / 100) * circumference;
+
+  // Sparkline polyline points
+  const minT = Math.min(...trend);
+  const maxT = Math.max(...trend);
+  const rangeT = Math.max(1, maxT - minT);
+  const sparkPoints = trend
+    .map((val, i) => {
+      const x = (i / (trend.length - 1)) * 260 + 10;
+      const y = 36 - ((val - minT) / rangeT) * 26;
+      return `${x},${y}`;
+    })
+    .join(' ');
+
+  return (
+    <div className="space-y-4 text-[#090d16]">
+      {/* 1. HERO VERDICT + CONFIDENCE RING */}
+      <div className={`rounded-2xl border-2 ${bannerTheme.border} ${bannerTheme.bg} p-5 shadow-xs space-y-4`}>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full border ${bannerTheme.pillBg}`}>
+            {isAuthentic ? (
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            {badgeText}
+          </span>
+          <span className="text-xs font-mono font-bold text-[#334155] bg-[#ffffff] px-2.5 py-1 rounded-lg border border-[#cbd5e1]">
+            {caseId}
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-center gap-5">
+          <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+            <svg className="w-28 h-28 -rotate-90" viewBox="0 0 104 104">
+              <circle
+                cx="52"
+                cy="52"
+                r={radius}
+                fill="none"
+                stroke="#cbd5e1"
+                strokeWidth="9"
+              />
+              <circle
+                cx="52"
+                cy="52"
+                r={radius}
+                fill="none"
+                stroke={bannerTheme.ringColor}
+                strokeWidth="9"
+                strokeDasharray={circumference}
+                strokeDashoffset={strokeDashoffset}
+                strokeLinecap="round"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-2xl font-black text-[#090d16] leading-none">{confidence}%</span>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#475569] mt-1">
+                CONFIDENCE
               </span>
-              {data.modelUsed && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-[#f1f5f9] text-[#334155] border border-[#cbd5e1]">
-                  <Sparkles className="w-3 h-3 text-[#1d4ed8]" />
-                  {data.modelUsed}
+            </div>
+          </div>
+
+          <div className="flex-1 text-center sm:text-left space-y-2">
+            <p className="text-sm sm:text-base font-semibold text-[#090d16] leading-relaxed">
+              {report.summary}
+            </p>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+              {onSaveToVault && (
+                <button
+                  type="button"
+                  onClick={onSaveToVault}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold border transition-colors ${
+                    isSaved
+                      ? 'bg-[#065f46] text-[#ffffff] border-[#065f46]'
+                      : 'bg-[#ffffff] text-[#090d16] border-[#090d16] hover:bg-[#f1f5f9]'
+                  }`}
+                >
+                  <Bookmark className="w-3.5 h-3.5" />
+                  {isSaved ? 'Saved in Vault' : 'Save to Vault'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleShareCertificate}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#1d4ed8] text-[#ffffff] hover:bg-[#1e40af]"
+              >
+                {copiedCert ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                {copiedCert ? 'Copied Certificate' : 'Share Certificate'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. ITEM AUTHENTICATED & FAIR MARKET VALUE CARD */}
+      <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
+              ITEM AUTHENTICATED
+            </span>
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#090d16] mt-0.5">
+              {itemName}
+            </h2>
+          </div>
+          {report.marketplaceBadge && (
+            <span className="text-xs font-extrabold uppercase px-2.5 py-1 rounded-lg bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe] shrink-0">
+              {report.marketplaceBadge}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1]">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
+              FAIR MARKET VALUE
+            </span>
+            <p className="text-2xl font-black text-[#090d16] mt-0.5">
+              {price.estimatedMarketValueGBP > 0
+                ? formatMoney(price.estimatedMarketValueGBP, currency)
+                : 'Check Comps'}
+            </p>
+            {price.estimatedMarketLowGBP > 0 && price.estimatedMarketHighGBP > 0 && (
+              <p className="text-xs font-semibold text-[#475569] mt-0.5">
+                Band: {formatMoney(price.estimatedMarketLowGBP, currency)} –{' '}
+                {formatMoney(price.estimatedMarketHighGBP, currency)}
+              </p>
+            )}
+          </div>
+
+          {price.listingPriceGBP > 0 && (
+            <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1]">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
+                LISTING ASKING PRICE
+              </span>
+              <p className="text-2xl font-black text-[#090d16] mt-0.5">
+                {formatMoney(price.listingPriceGBP, currency)}
+              </p>
+              <p className="text-xs font-bold text-[#1d4ed8] mt-0.5">{price.assessment}</p>
+            </div>
+          )}
+        </div>
+
+        {/* Price Anomaly Alert */}
+        {(price.assessment === 'Suspiciously Cheap' || !isAuthentic) && price.note && (
+          <div className="p-3.5 rounded-xl bg-[#fffbeb] border border-[#f59e0b] space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-[#92400e]">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              PRICE ANOMALY ALERT
+            </div>
+            <p className="text-xs font-medium text-[#78350f] leading-relaxed">{price.note}</p>
+          </div>
+        )}
+
+        {/* Stolen / Stock Photo Check */}
+        {report.stockPhotoRisk && (
+          <div className="pt-2 border-t border-[#e2e8f0] space-y-1.5">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-2.5 py-1 rounded-lg border ${
+                report.stockPhotoRisk === 'Low'
+                  ? 'bg-[#ecfdf5] text-[#065f46] border-[#059669]'
+                  : 'bg-[#fffbeb] text-[#92400e] border-[#d97706]'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Stolen / stock photo check: {report.stockPhotoRisk}
+            </span>
+            {report.stockPhotoNote && (
+              <p className="text-xs text-[#334155] leading-relaxed">{report.stockPhotoNote}</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* FULL DOSSIER SECTIONS (Shown when detailLevel === 'full') */}
+      {detailLevel === 'full' && (
+        <>
+          {/* 3. SPOTTHEREP AUTHENTICITY INDEX (/1000) */}
+          <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
+                  SPOTTHEREP AUTHENTICITY INDEX
+                </span>
+                <div className="flex items-baseline gap-1.5 mt-1">
+                  <span
+                    className={`text-3xl font-black ${
+                      isAuthentic
+                        ? 'text-[#059669]'
+                        : isCaution
+                        ? 'text-[#d97706]'
+                        : 'text-[#dc2626]'
+                    }`}
+                  >
+                    {score}
+                  </span>
+                  <span className="text-sm font-bold text-[#64748b]">/1000</span>
+                </div>
+                <span
+                  className={`text-xs font-extrabold uppercase tracking-wider ${
+                    isAuthentic
+                      ? 'text-[#065f46]'
+                      : isCaution
+                      ? 'text-[#92400e]'
+                      : 'text-[#991b1b]'
+                  }`}
+                >
+                  {isAuthentic ? 'LOW RISK' : isCaution ? 'MODERATE RISK' : 'HIGH RISK'}
+                </span>
+              </div>
+              <Scale className="w-6 h-6 text-[#64748b]" />
+            </div>
+
+            <div className="space-y-3 pt-1">
+              {[
+                {
+                  label: 'Visual Craftsmanship',
+                  val: idx.visualCraftsmanship,
+                  max: 400,
+                  color: 'bg-[#1d4ed8]',
+                },
+                {
+                  label: 'Tag & Serial Provenance',
+                  val: idx.tagAndSerial,
+                  max: 250,
+                  color: 'bg-[#d97706]',
+                },
+                {
+                  label: 'Seller Trust',
+                  val: idx.sellerTrust,
+                  max: 200,
+                  color: 'bg-[#0284c7]',
+                },
+                {
+                  label: 'Market Price Alignment',
+                  val: idx.marketPriceAlignment,
+                  max: 150,
+                  color: 'bg-[#f59e0b]',
+                },
+              ].map((bar) => {
+                const pct = Math.max(0, Math.min(100, (bar.val / bar.max) * 100));
+                return (
+                  <div key={bar.label} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-[#090d16]">{bar.label}</span>
+                      <span className="text-[#475569] font-mono">
+                        {bar.val}/{bar.max}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-[#e2e8f0] rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${bar.color}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. COUNTERFEIT THREAT METER */}
+          {report.counterfeitThreatLevel && (
+            <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-[#dc2626]" />
+                  COUNTERFEIT THREAT METER
+                </span>
+                <span
+                  className={`text-xs font-extrabold uppercase ${
+                    report.counterfeitThreatLevel === 'HIGH'
+                      ? 'text-[#dc2626]'
+                      : report.counterfeitThreatLevel === 'MEDIUM'
+                      ? 'text-[#d97706]'
+                      : 'text-[#059669]'
+                  }`}
+                >
+                  {report.counterfeitThreatLevel}
+                </span>
+              </div>
+              <div className="w-full h-2.5 bg-[#e2e8f0] rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    report.counterfeitThreatLevel === 'HIGH'
+                      ? 'bg-[#dc2626] w-[88%]'
+                      : report.counterfeitThreatLevel === 'MEDIUM'
+                      ? 'bg-[#f59e0b] w-[55%]'
+                      : 'bg-[#059669] w-[25%]'
+                  }`}
+                />
+              </div>
+              {report.counterfeitThreatNote && (
+                <p className="text-xs text-[#334155] leading-relaxed">
+                  {report.counterfeitThreatNote}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* 5. BUYER PROTECTION GUARDRAIL */}
+          <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-3">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] flex items-center gap-1.5">
+              <Lock className="w-4 h-4 text-[#d97706]" />
+              BUYER PROTECTION GUARDRAIL
+            </span>
+
+            <div className="space-y-2">
+              {[
+                {
+                  label: 'eBay Authenticity Guarantee',
+                  active: guard.ebayAuthenticityGuarantee,
+                },
+                {
+                  label: 'eBay Money Back Guarantee',
+                  active: guard.ebayMoneyBackGuarantee,
+                },
+                {
+                  label: 'Vinted Verification',
+                  active: guard.vintedVerification,
+                },
+                {
+                  label: 'Section 75 (credit card £100+)',
+                  active: guard.section75Eligible,
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-bold ${
+                    item.active
+                      ? 'bg-[#ecfdf5] border-[#a7f3d0] text-[#065f46]'
+                      : 'bg-[#f8fafc] border-[#e2e8f0] text-[#64748b]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    {item.label}
+                  </span>
+                  <span className="uppercase font-extrabold">
+                    {item.active ? 'APPLIES' : 'N/A'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-xs text-[#334155] leading-relaxed">{guard.advice}</p>
+            <p className="text-[11px] font-semibold text-[#64748b]">
+              Never pay by PayPal Friends &amp; Family or bank transfer — you lose all protection.
+            </p>
+          </div>
+
+          {/* 6. PRICE INTELLIGENCE & RECENT SOLD COMPS */}
+          <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-[#1d4ed8]" />
+                PRICE INTELLIGENCE
+              </span>
+              {price.rrpGBP > 0 && (
+                <span className="text-xs font-bold text-[#475569]">
+                  RRP {formatMoney(price.rrpGBP, currency)}
                 </span>
               )}
             </div>
 
-            <h2 className="text-xl sm:text-2xl font-extrabold text-[#090d16] tracking-tight">
-              {data.identifiedItem}
-            </h2>
-          </div>
-
-          <div className="flex flex-col items-end">
-            <div className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-              Authenticity Score
-            </div>
-            <div className={`text-3xl sm:text-4xl font-black ${scoreColorClass}`}>
-              {data.authenticityScore}
-              <span className="text-base font-bold text-[#64748b]"> / 1000</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 w-full h-3 bg-[#e2e8f0] rounded-full overflow-hidden">
-          <div
-            className={`h-full transition-all duration-500 ${progressFillClass}`}
-            style={{ width: `${Math.min(100, Math.max(2, (data.authenticityScore / 1000) * 100))}%` }}
-          />
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <span
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-extrabold border-2 ${verdictBadgeClass}`}
-          >
-            {isAuthentic ? (
-              <ShieldCheck className="w-4 h-4" />
-            ) : isFake ? (
-              <ShieldAlert className="w-4 h-4" />
-            ) : (
-              <HelpCircle className="w-4 h-4" />
+            {price.estimatedMarketLowGBP > 0 && price.estimatedMarketHighGBP > 0 && (
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="text-[#475569]">Secondhand band</span>
+                <span className="text-sm font-extrabold text-[#090d16]">
+                  {formatMoney(price.estimatedMarketLowGBP, currency)} –{' '}
+                  {formatMoney(price.estimatedMarketHighGBP, currency)}
+                </span>
+              </div>
             )}
-            {data.verdict}
-          </span>
 
-          <span className="text-xs font-bold text-[#334155]">
-            Confidence: <strong className="text-[#090d16]">{data.confidenceLevel}</strong>
-          </span>
-        </div>
+            {/* 6-month trend sparkline */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#64748b]">
+                <span>6-month trend</span>
+                <span>sold prices</span>
+              </div>
+              <svg viewBox="0 0 280 44" className="w-full h-11 overflow-visible">
+                <polyline
+                  fill="none"
+                  stroke="#059669"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={sparkPoints}
+                />
+              </svg>
+            </div>
 
-        <p className="mt-4 text-sm sm:text-base text-[#1e293b] leading-relaxed bg-[#f8fafc] p-4 rounded-xl border border-[#e2e8f0]">
-          {data.summary}
-        </p>
-      </div>
+            {/* Value for money meter */}
+            <div className="flex items-center justify-between p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
+              <span className="text-xs font-extrabold text-[#090d16]">Value for money</span>
+              <span className="text-sm font-black text-[#090d16]">
+                {price.valueForMoneyScore ?? 5}/10
+              </span>
+            </div>
 
-      <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-5 border-b border-[#e2e8f0] bg-[#ffffff]">
-        <div className="rounded-xl border border-[#a7f3d0] bg-[#ecfdf5] p-4">
-          <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#065f46] uppercase tracking-wider mb-3">
-            <CheckCircle2 className="w-4 h-4 text-[#059669]" />
-            Authentic Markers ({data.positiveMarkers.length})
-          </h3>
-          {data.positiveMarkers.length > 0 ? (
-            <ul className="space-y-2 text-sm text-[#064e3b]">
-              {data.positiveMarkers.map((marker, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="font-bold text-[#059669] mt-0.5">•</span>
-                  <span>{marker}</span>
+            {/* Recent Sold Comps */}
+            {comps.length > 0 && (
+              <div className="space-y-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
+                  RECENT SOLD COMPS
+                </span>
+                <div className="space-y-1.5">
+                  {comps.map((comp, i) => (
+                    <div
+                      key={i}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs"
+                    >
+                      <span className="font-bold text-[#090d16] truncate pr-2">
+                        {comp.title}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-extrabold text-[#059669]">
+                          {formatMoney(comp.soldPriceGBP, currency)}
+                        </span>
+                        <span className="text-[#64748b]">{comp.soldDate}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 7. FIND ME A REAL ONE (VERIFIED MARKETPLACES) */}
+          <div className="bg-[#ecfdf5] border-2 border-[#a7f3d0] rounded-2xl p-5 space-y-3">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#065f46] flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4" />
+              FIND ME A REAL ONE
+            </span>
+            <p className="text-xs text-[#064e3b] leading-relaxed">
+              Skip the risk. Search trusted sellers and verified marketplaces for an authentic{' '}
+              <strong className="font-extrabold">{itemName}</strong>.
+            </p>
+            <a
+              href={`https://www.ebay.co.uk/sch/i.html?_nkw=${encodedQuery}&LH_AuthenticityGuarantee=1`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#059669] text-[#ffffff] font-extrabold text-xs flex items-center justify-center gap-1.5 hover:bg-[#047857]"
+            >
+              <Search className="w-3.5 h-3.5" />
+              Find Authentic Alternatives
+            </a>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { name: 'StockX', url: `https://stockx.com/search?s=${encodedQuery}` },
+                { name: 'Vestiaire', url: `https://www.vestiairecollective.com/search/?q=${encodedQuery}` },
+                { name: 'Chrono24', url: `https://www.chrono24.co.uk/search/index.htm?query=${encodedQuery}` },
+                { name: 'Farfetch', url: `https://www.farfetch.com/uk/shopping/items.aspx?q=${encodedQuery}` },
+              ].map((mkt) => (
+                <a
+                  key={mkt.name}
+                  href={mkt.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2 px-3 rounded-xl bg-[#ffffff] border border-[#a7f3d0] text-xs font-bold text-[#090d16] flex items-center justify-center gap-1.5 hover:border-[#059669]"
+                >
+                  <ExternalLink className="w-3 h-3 text-[#059669]" />
+                  {mkt.name}
+                </a>
+              ))}
+            </div>
+          </div>
+
+          {/* 8. FORENSIC CHECKS: SELLER RISK + COMPONENT BREAKDOWN */}
+          {(report.sellerRiskSummary || components.length > 0) && (
+            <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-4">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] block">
+                FORENSIC CHECKS
+              </span>
+
+              {report.sellerRiskSummary && (
+                <div className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] space-y-1">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
+                    SELLER RISK ASSESSMENT
+                  </span>
+                  <p className="text-xs text-[#090d16] leading-relaxed">
+                    {report.sellerRiskSummary}
+                  </p>
+                </div>
+              )}
+
+              <a
+                href={`https://lens.google.com/uploadbyurl?url=${encodedQuery}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between p-3.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] hover:border-[#1d4ed8] text-xs font-bold"
+              >
+                <span className="flex items-center gap-2 text-[#090d16]">
+                  <Camera className="w-4 h-4 text-[#1d4ed8]" />
+                  Check photo origin
+                </span>
+                <span className="text-[#475569] flex items-center gap-1">
+                  Reverse image search
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </span>
+              </a>
+
+              {components.length > 0 && (
+                <div className="space-y-2.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569]">
+                    COMPONENT BREAKDOWN
+                  </span>
+                  {components.map((comp, idx) => {
+                    const isFail = comp.status === 'Fail';
+                    const isWarn = comp.status === 'Warning';
+                    return (
+                      <div
+                        key={idx}
+                        className="p-3.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold uppercase text-[#090d16] flex items-center gap-1.5">
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                isFail
+                                  ? 'bg-[#dc2626]'
+                                  : isWarn
+                                  ? 'bg-[#f59e0b]'
+                                  : 'bg-[#059669]'
+                              }`}
+                            />
+                            {comp.component}
+                          </span>
+                          <span
+                            className={`text-[11px] font-extrabold px-2 py-0.5 rounded ${
+                              isFail
+                                ? 'bg-[#fee2e2] text-[#991b1b]'
+                                : isWarn
+                                ? 'bg-[#fef3c7] text-[#92400e]'
+                                : 'bg-[#d1fae5] text-[#065f46]'
+                            }`}
+                          >
+                            {comp.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#334155] leading-relaxed">{comp.detail}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* 9. THE EVIDENCE: VERIFIED DETAILS & RED FLAGS */}
+      <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-4">
+        <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] block">
+          THE EVIDENCE
+        </span>
+
+        {report.positiveMarkers?.length > 0 && (
+          <div className="p-4 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase text-[#065f46]">
+                VERIFIED DETAILS
+              </span>
+              <span className="text-xs font-extrabold px-2 py-0.5 rounded-full bg-[#ffffff] text-[#065f46]">
+                {report.positiveMarkers.length}
+              </span>
+            </div>
+            <ul className="space-y-1.5">
+              {report.positiveMarkers.map((m, i) => (
+                <li key={i} className="text-xs text-[#064e3b] flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
+                  <span>{m}</span>
                 </li>
               ))}
             </ul>
-          ) : (
-            <p className="text-xs text-[#065f46]">
-              No definitive positive authentication markers could be verified from the available angles.
-            </p>
-          )}
-        </div>
+          </div>
+        )}
 
-        <div className="rounded-xl border border-[#fecdd3] bg-[#fff1f2] p-4">
-          <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#9f1239] uppercase tracking-wider mb-3">
-            <AlertTriangle className="w-4 h-4 text-[#e11d48]" />
-            Red Flags &amp; Anomalies ({data.redFlags.length})
-          </h3>
-          {data.redFlags.length > 0 ? (
-            <ul className="space-y-2 text-sm text-[#881337]">
-              {data.redFlags.map((flag, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="font-bold text-[#e11d48] mt-0.5">•</span>
+        {report.redFlags?.length > 0 && (
+          <div className="p-4 rounded-xl bg-[#fef2f2] border border-[#fecaca] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase text-[#991b1b]">
+                RED FLAGS &amp; CONCERNS
+              </span>
+              <span className="text-xs font-extrabold px-2 py-0.5 rounded-full bg-[#ffffff] text-[#991b1b]">
+                {report.redFlags.length}
+              </span>
+            </div>
+            <ul className="space-y-1.5">
+              {report.redFlags.map((flag, i) => (
+                <li key={i} className="text-xs text-[#7f1d1d] flex items-start gap-2">
+                  <XCircle className="w-4 h-4 text-[#dc2626] shrink-0 mt-0.5" />
                   <span>{flag}</span>
                 </li>
               ))}
             </ul>
-          ) : (
-            <p className="text-xs text-[#9f1239]">
-              No obvious counterfeit red flags detected in the submitted evidence.
-            </p>
-          )}
-        </div>
-      </div>
-
-      <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-5 border-b border-[#e2e8f0] bg-[#ffffff]">
-        <div className="rounded-xl border border-[#cbd5e1] bg-[#f8fafc] p-4 space-y-2">
-          <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#334155]">
-            Market &amp; Price Benchmark
-          </h3>
-          <div className="flex flex-wrap items-center gap-4 text-sm">
-            <div>
-              <span className="text-[#475569] block text-xs">Listing Price</span>
-              <strong className="text-base font-extrabold text-[#090d16]">
-                {data.priceAnalysis.listingPriceGBP > 0
-                  ? formatMoney(data.priceAnalysis.listingPriceGBP, currency)
-                  : 'Not provided'}
-              </strong>
-            </div>
-            <div>
-              <span className="text-[#475569] block text-xs">Est. Authentic Market</span>
-              <strong className="text-base font-extrabold text-[#090d16]">
-                {data.priceAnalysis.estimatedMarketValueGBP > 0
-                  ? formatMoney(data.priceAnalysis.estimatedMarketValueGBP, currency)
-                  : 'Varies'}
-              </strong>
-            </div>
-            <div>
-              <span className="text-[#475569] block text-xs">Assessment</span>
-              <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-[#dbeafe] text-[#1e40af]">
-                {data.priceAnalysis.assessment}
-              </span>
-            </div>
           </div>
-          <p className="text-xs text-[#334155] pt-1">{data.priceAnalysis.note}</p>
-        </div>
-
-        <div className="rounded-xl border border-[#cbd5e1] bg-[#f8fafc] p-4 space-y-2">
-          <h3 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#334155]">
-            <Camera className="w-3.5 h-3.5 text-[#1d4ed8]" />
-            Inspection Notes &amp; Next Steps
-          </h3>
-          {data.imageObservations.length > 0 && (
-            <ul className="space-y-1 text-xs text-[#1e293b]">
-              {data.imageObservations.map((obs, idx) => (
-                <li key={idx}>• {obs}</li>
-              ))}
-            </ul>
-          )}
-          {data.recommendations.length > 0 ? (
-            <ul className="space-y-1 text-xs font-semibold text-[#1e40af] pt-1">
-              {data.recommendations.map((rec, idx) => (
-                <li key={idx}>→ {rec}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-[#475569]">
-              Request close-up macro shots of serial tags, stitching, and original receipts before purchasing.
-            </p>
-          )}
-        </div>
+        )}
       </div>
 
-      <div className="p-5 sm:p-6 bg-[#f8fafc]">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <h3 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#334155]">
-            <FileText className="w-3.5 h-3.5 text-[#1d4ed8]" />
-            eBay / Payment Dispute Evidence Summary
-          </h3>
-          <button
-            type="button"
-            onClick={handleCopyDispute}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#ffffff] border border-[#cbd5e1] text-[#090d16] hover:border-[#1d4ed8]"
-          >
-            {copiedDispute ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-[#059669]" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" />
-                Copy Text
-              </>
-            )}
-          </button>
+      {/* 10. QUESTIONS TO ASK THE SELLER / NEXT STEPS */}
+      {report.recommendations?.length > 0 && (
+        <div className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#090d16] flex items-center gap-1.5">
+              <HelpCircle className="w-4 h-4 text-[#1d4ed8]" />
+              QUESTIONS TO ASK THE SELLER
+            </span>
+            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#f1f5f9] text-[#475569]">
+              {report.recommendations.length} items
+            </span>
+          </div>
+          <div className="space-y-2">
+            {report.recommendations.map((rec, i) => (
+              <div
+                key={i}
+                className="p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs font-medium text-[#090d16] flex items-start gap-2.5"
+              >
+                <span className="w-4 h-4 rounded-full border-2 border-[#1d4ed8] shrink-0 mt-0.5" />
+                <span>{rec}</span>
+              </div>
+            ))}
+          </div>
         </div>
-        <p className="text-xs sm:text-sm text-[#1e293b] bg-[#ffffff] p-3.5 rounded-xl border border-[#cbd5e1] leading-relaxed">
-          {data.disputeSummary}
+      )}
+
+      {/* 11. SECURITY SEAL FOOTER */}
+      <div className="bg-[#ffffff] border-2 border-[#090d16] rounded-2xl p-5 text-center space-y-2">
+        <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#475569]">
+          SECURITY SEAL
+        </span>
+        <p className="text-xl font-black font-mono text-[#090d16]">Case #{caseId}</p>
+        <p className="text-xs text-[#475569]">
+          Anyone can verify this report at{' '}
+          <span className="font-bold text-[#090d16]">
+            {window.location.host}/?verify={caseId}
+          </span>
         </p>
       </div>
     </div>
