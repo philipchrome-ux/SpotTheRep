@@ -121,11 +121,46 @@ export interface AnalyzeParams {
   modelPreset?: string;
 }
 
-function getModelFallbackChain(mode: EngineMode): string[] {
-  if (mode === 'pro') {
-    return ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
-  }
+function getModelFallbackChain(): string[] {
   return ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+}
+
+function compressDataUrl(dataUrl: string, maxDim = 1280, quality = 0.82): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => resolve(dataUrl), 3000);
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        let { width, height } = img;
+        if (width <= maxDim && height <= maxDim && dataUrl.length < 350_000) {
+          resolve(dataUrl);
+          return;
+        }
+        const scale = Math.min(1, maxDim / Math.max(width, height));
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(dataUrl);
+    };
+    img.src = dataUrl;
+  });
 }
 
 async function fetchImageAsInlinePart(
@@ -133,21 +168,30 @@ async function fetchImageAsInlinePart(
 ): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
   try {
     if (url.startsWith('data:')) {
-      const match = url.match(/^data:([^;]+);base64,(.+)$/);
+      const compressed = await compressDataUrl(url);
+      const match = compressed.match(/^data:([^;]+);base64,(.+)$/);
       if (!match) return null;
       return { inlineData: { mimeType: match[1], data: match[2] } };
     }
-    const res = await fetch(url);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+
     if (!res.ok) return null;
     const blob = await res.blob();
-    const mimeType = blob.type || 'image/jpeg';
-    const buffer = await blob.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.byteLength; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return { inlineData: { mimeType, data: btoa(binary) } };
+    const rawDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Read failed'));
+      reader.readAsDataURL(blob);
+    });
+
+    const compressed = await compressDataUrl(rawDataUrl);
+    const match = compressed.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) return null;
+    return { inlineData: { mimeType: match[1], data: match[2] } };
   } catch {
     return null;
   }
@@ -156,25 +200,31 @@ async function fetchImageAsInlinePart(
 export async function analyzeItemAuthenticity(params: AnalyzeParams): Promise<ForensicResult> {
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('Missing VITE_GEMINI_API_KEY in Vercel environment variables.');
+    throw new Error('Missing VITE_GEMINI_API_KEY in environment variables.');
   }
 
-  const mode: EngineMode = params.engineMode || 'flash';
   const detailLevel: ReportDetailLevel = params.detailLevel || 'full';
-  const models = getModelFallbackChain(mode);
+  const models = getModelFallbackChain();
   const caseId = `STR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
-  const allUrls = [...(params.imageDataUrls || []), ...(params.imageUrls || [])].slice(0, 12);
+  const allUrls = [...(params.imageDataUrls || []), ...(params.imageUrls || [])].slice(0, 8);
   const imageParts = (await Promise.all(allUrls.map(fetchImageAsInlinePart))).filter(Boolean);
 
-  const suppliedTitle = (params.title || '').trim();
+  if (allUrls.length > 0 && imageParts.length === 0) {
+    throw new Error(
+      'Could not read the listing photo due to image protection. Take a screenshot of the item and upload it directly in SpotCheck.'
+    );
+  }
+
+  const titleHint = params.title?.trim()
+    ? params.title.trim()
+    : 'Not provided — automatically identify the exact brand, model, colorway, and category from the attached images.';
 
   const promptText = `You are SpotTheRep, a senior luxury, sneaker, watch, card, electronics, and designer apparel authentication specialist.
 Inspect the listing details and attached photos carefully and return a strict JSON object with NO markdown fences.
-Automatically identify the exact brand, model, colorway/material, and category from the photos even if no title is provided.
 
-Listing Title: ${suppliedTitle || 'Not provided — identify automatically from visual evidence'}
-Category: ${params.category || 'General'}
+Listing Title / Hint: ${titleHint}
+Category: ${params.category || 'Auto-detect from images'}
 Condition: ${params.condition || 'Pre-owned'}
 Asking Price (GBP): £${params.listingPriceGBP ?? 0}
 Marketplace: ${params.marketplace || 'EBAY_GB'}
@@ -238,12 +288,16 @@ Return ONLY valid JSON matching this exact structure:
   let lastError: Error | null = null;
 
   for (const model of models) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+
     try {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             contents: [{ parts: [{ text: promptText }, ...imageParts] }],
             generationConfig: {
@@ -254,9 +308,11 @@ Return ONLY valid JSON matching this exact structure:
         }
       );
 
+      clearTimeout(timer);
+
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
-        throw new Error(`Engine error (${res.status}): ${errBody.slice(0, 180)}`);
+        throw new Error(`Engine error (${res.status}): ${errBody.slice(0, 140)}`);
       }
 
       const data = await res.json();
@@ -270,7 +326,7 @@ Return ONLY valid JSON matching this exact structure:
       return {
         caseId,
         detailLevel,
-        identifiedItem: parsed.identifiedItem || suppliedTitle || 'Audited Item',
+        identifiedItem: parsed.identifiedItem || params.title || 'Inspected Item',
         marketplaceTag: isEbay ? 'EBAY' : 'MARKETPLACE',
         verdict: parsed.verdict || 'Inconclusive',
         confidencePct: Math.min(99, Math.max(50, Number(parsed.confidencePct) || 85)),
@@ -307,23 +363,14 @@ Return ONLY valid JSON matching this exact structure:
         priceAnalysis: {
           listingPriceGBP: priceGBP,
           estimatedMarketValueGBP: Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP,
-          rrpGBP:
-            Number(parsed?.priceAnalysis?.rrpGBP) ||
-            Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.4),
-          secondhandLowGBP:
-            Number(parsed?.priceAnalysis?.secondhandLowGBP) ||
-            Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 0.75),
-          secondhandHighGBP:
-            Number(parsed?.priceAnalysis?.secondhandHighGBP) ||
-            Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.2),
+          rrpGBP: Number(parsed?.priceAnalysis?.rrpGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.4),
+          secondhandLowGBP: Number(parsed?.priceAnalysis?.secondhandLowGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 0.75),
+          secondhandHighGBP: Number(parsed?.priceAnalysis?.secondhandHighGBP) || Math.round((Number(parsed?.priceAnalysis?.estimatedMarketValueGBP) || priceGBP) * 1.2),
           valueForMoneyScore: Math.min(10, Math.max(1, Number(parsed?.priceAnalysis?.valueForMoneyScore) || 5)),
-          trendPoints:
-            Array.isArray(parsed?.priceAnalysis?.trendPoints) && parsed.priceAnalysis.trendPoints.length >= 4
-              ? parsed.priceAnalysis.trendPoints.map(Number)
-              : [320, 340, 310, 355, 330, 345],
-          recentSoldComps: Array.isArray(parsed?.priceAnalysis?.recentSoldComps)
-            ? parsed.priceAnalysis.recentSoldComps
-            : [],
+          trendPoints: Array.isArray(parsed?.priceAnalysis?.trendPoints) && parsed.priceAnalysis.trendPoints.length >= 4
+            ? parsed.priceAnalysis.trendPoints.map(Number)
+            : [320, 340, 310, 355, 330, 345],
+          recentSoldComps: Array.isArray(parsed?.priceAnalysis?.recentSoldComps) ? parsed.priceAnalysis.recentSoldComps : [],
           anomalyAlert: parsed?.priceAnalysis?.anomalyAlert || '',
           assessment: parsed?.priceAnalysis?.assessment || 'Fair Market',
           note: parsed?.priceAnalysis?.note || 'Compare against verified sold listings.',
@@ -332,8 +379,13 @@ Return ONLY valid JSON matching this exact structure:
         questionsForSeller: Array.isArray(parsed.questionsForSeller) ? parsed.questionsForSeller : [],
         recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
       };
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error('Forensic scan failed');
+    } catch (err: any) {
+      clearTimeout(timer);
+      if (err?.name === 'AbortError') {
+        lastError = new Error(`Request timed out on ${model}. Try fewer photos or check your connection.`);
+      } else {
+        lastError = err instanceof Error ? err : new Error('Forensic scan failed');
+      }
     }
   }
 
