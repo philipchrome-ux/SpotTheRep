@@ -21,9 +21,10 @@ import { supabase } from '../lib/supabase';
 import {
   CurrencyCode,
   EngineMode,
-  ReportDepth,
+  ReportDetailLevel,
   ForensicResult,
   analyzeItemAuthenticity,
+  convertToGBP,
   formatMoney,
 } from '../lib/gemini';
 import ForensicReportCard from './ForensicReportCard';
@@ -109,7 +110,7 @@ export default function ScannerTab({
   onSaveReportToVault,
 }: ScannerTabProps) {
   const [engineMode, setEngineMode] = useState<EngineMode>('flash');
-  const [reportDepth, setReportDepth] = useState<ReportDepth>('full');
+  const [detailLevel, setDetailLevel] = useState<ReportDetailLevel>('full');
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
 
@@ -237,12 +238,15 @@ export default function ScannerTab({
   const runForensicScan = async (params: {
     id: string;
     title: string;
-    priceGBP?: number;
+    category?: string;
+    listingPriceGBP?: number;
     listingUrl?: string;
-    images?: string[];
+    imageUrls?: string[];
+    imageDataUrls?: string[];
     sellerUsername?: string;
     sellerFeedbackPct?: number;
     sellerFeedbackScore?: number;
+    buyingFormat?: string;
     authenticityGuarantee?: boolean;
     returnsAccepted?: boolean;
     condition?: string;
@@ -257,31 +261,38 @@ export default function ScannerTab({
     const timer3 = setTimeout(() => setScanStep(4), 3000);
 
     try {
-      const combinedNotes = [activePresetHint, manualNotes.trim()]
+      const descriptionText = [
+        params.listingUrl ? `Listing URL: ${params.listingUrl}` : '',
+        manualNotes.trim(),
+      ]
         .filter(Boolean)
         .join(' | ');
 
       const result = await analyzeItemAuthenticity({
         title: params.title,
-        priceGBP: params.priceGBP,
-        listingUrl: params.listingUrl,
-        imageUrls: params.images || [],
+        category: params.category,
+        condition: params.condition,
+        listingPriceGBP: params.listingPriceGBP,
         sellerUsername: params.sellerUsername,
         sellerFeedbackPct: params.sellerFeedbackPct,
         sellerFeedbackScore: params.sellerFeedbackScore,
+        marketplace: ebayMarketplace || 'EBAY_GB',
+        buyingFormat: params.buyingFormat,
         authenticityGuarantee: params.authenticityGuarantee,
         returnsAccepted: params.returnsAccepted,
-        condition: params.condition,
-        userNotes: combinedNotes || undefined,
+        description: descriptionText || undefined,
+        imageUrls: params.imageUrls || [],
+        imageDataUrls: params.imageDataUrls || [],
         engineMode,
-        reportDepth,
+        detailLevel,
+        modelPreset: activePresetHint || undefined,
       });
 
       setActiveReport(result);
       setActiveReportMeta({
         title: params.title,
         url: params.listingUrl,
-        image: params.images?.[0],
+        image: params.imageUrls?.[0] || params.imageDataUrls?.[0],
       });
     } catch (err: any) {
       setScanError(err?.message || 'Forensic scan failed. Try again.');
@@ -304,9 +315,9 @@ export default function ScannerTab({
     runForensicScan({
       id: 'manual-audit',
       title: manualTitle.trim() || 'Uploaded Item Inspection',
-      priceGBP: manualPrice ? Number(manualPrice) : undefined,
+      listingPriceGBP: manualPrice ? Number(manualPrice) : undefined,
       listingUrl: manualUrl.trim() || undefined,
-      images: uploadedImages,
+      imageDataUrls: uploadedImages,
     });
   };
 
@@ -396,9 +407,9 @@ export default function ScannerTab({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setReportDepth('quick')}
+                onClick={() => setDetailLevel('quick')}
                 className={`py-2 px-3 rounded-lg text-xs font-extrabold border-2 transition-colors ${
-                  reportDepth === 'quick'
+                  detailLevel === 'quick'
                     ? 'bg-[#1d4ed8] text-[#ffffff] border-[#1d4ed8]'
                     : 'bg-[#ffffff] text-[#090d16] border-[#cbd5e1] hover:border-[#090d16]'
                 }`}
@@ -407,9 +418,9 @@ export default function ScannerTab({
               </button>
               <button
                 type="button"
-                onClick={() => setReportDepth('full')}
+                onClick={() => setDetailLevel('full')}
                 className={`py-2 px-3 rounded-lg text-xs font-extrabold border-2 transition-colors ${
-                  reportDepth === 'full'
+                  detailLevel === 'full'
                     ? 'bg-[#1d4ed8] text-[#ffffff] border-[#1d4ed8]'
                     : 'bg-[#ffffff] text-[#090d16] border-[#cbd5e1] hover:border-[#090d16]'
                 }`}
@@ -809,6 +820,21 @@ export default function ScannerTab({
       {/* ACTIVE FORENSIC REPORT */}
       {activeReport && !scanningItemId && (
         <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#334155]">
+              Forensic Dossier Result
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveReport(null);
+                setSavedBanner(false);
+              }}
+              className="text-xs font-extrabold text-[#1d4ed8] hover:underline"
+            >
+              Close Report
+            </button>
+          </div>
           {savedBanner && (
             <div className="p-3 rounded-xl bg-[#ecfdf5] border border-[#059669] text-xs font-extrabold text-[#065f46] text-center">
               Saved to My Vault! View anytime under the Vault tab.
@@ -817,12 +843,8 @@ export default function ScannerTab({
           <ForensicReportCard
             report={activeReport}
             currency={currency}
-            listingUrl={activeReportMeta.url}
-            scannedImages={uploadedImages}
-            onScanAnother={() => {
-              setActiveReport(null);
-              setSavedBanner(false);
-            }}
+            detailLevel={detailLevel}
+            isSaved={savedBanner}
             onSaveToVault={() => {
               onSaveReportToVault(activeReport, activeReportMeta);
               setSavedBanner(true);
@@ -846,129 +868,136 @@ export default function ScannerTab({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {listings.map((item) => (
-              <div
-                key={item.id}
-                className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#1d4ed8] transition-colors"
-              >
-                <div>
-                  <div className="relative aspect-[4/3] bg-[#f8fafc] border-b border-[#e2e8f0]">
-                    {item.imageUrl ? (
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-[#94a3b8]">
-                        <ImageIcon className="w-10 h-10" />
+            {listings.map((item) => {
+              const priceGBP = convertToGBP(item.priceLocal, item.currency || 'GBP');
+              const postageGBP = convertToGBP(item.postageLocal, item.currency || 'GBP');
+
+              return (
+                <div
+                  key={item.id}
+                  className="bg-[#ffffff] border-2 border-[#cbd5e1] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#1d4ed8] transition-colors"
+                >
+                  <div>
+                    <div className="relative aspect-[4/3] bg-[#f8fafc] border-b border-[#e2e8f0]">
+                      {item.imageUrl ? (
+                        <img
+                          src={item.imageUrl}
+                          alt={item.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[#94a3b8]">
+                          <ImageIcon className="w-10 h-10" />
+                        </div>
+                      )}
+                      <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-[#ffffff]/95 text-[#090d16] text-[10px] font-extrabold uppercase border border-[#cbd5e1]">
+                        {item.condition}
+                      </span>
+                      {item.authenticityGuarantee && (
+                        <span className="absolute top-2.5 right-2.5 px-2 py-1 rounded-md bg-[#ecfdf5] text-[#065f46] text-[10px] font-extrabold border border-[#059669]">
+                          eBay Auth
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="p-4 space-y-2">
+                      <h3 className="text-sm font-extrabold text-[#090d16] line-clamp-2">
+                        {item.title}
+                      </h3>
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-lg font-black text-[#090d16]">
+                          {formatMoney(priceGBP, currency)}
+                        </span>
+                        <span className="text-[11px] font-bold text-[#475569]">
+                          {item.freePostage
+                            ? 'Free postage'
+                            : `+${formatMoney(postageGBP, currency)}`}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#475569]">
+                        Seller: <span className="font-bold text-[#090d16]">{item.sellerUsername}</span> ({item.sellerFeedbackPct}% • {item.sellerFeedbackScore})
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-4 pt-0 space-y-2">
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={scanningItemId === item.id}
+                        onClick={() =>
+                          runForensicScan({
+                            id: item.id,
+                            title: item.title,
+                            category: item.categoryName,
+                            listingPriceGBP: priceGBP,
+                            listingUrl: item.itemUrl,
+                            imageUrls: item.imageUrl ? [item.imageUrl] : [],
+                            sellerUsername: item.sellerUsername,
+                            sellerFeedbackPct: item.sellerFeedbackPct,
+                            sellerFeedbackScore: item.sellerFeedbackScore,
+                            buyingFormat: item.buyingFormat,
+                            authenticityGuarantee: item.authenticityGuarantee,
+                            returnsAccepted: item.returnsAccepted,
+                            condition: item.condition,
+                          })
+                        }
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-extrabold text-xs hover:bg-[#1e40af] flex items-center justify-center gap-1.5 disabled:opacity-60"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        {scanningItemId === item.id ? 'Scanning...' : 'SpotCheck'}
+                      </button>
+
+                      {item.buyingFormat === 'Auction' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBiddingItemId(biddingItemId === item.id ? null : item.id)
+                          }
+                          className="px-3 py-2.5 rounded-xl border-2 border-[#090d16] text-[#090d16] font-extrabold text-xs hover:bg-[#f1f5f9] flex items-center gap-1"
+                        >
+                          <Gavel className="w-3.5 h-3.5" />
+                          Bid
+                        </button>
+                      )}
+
+                      {item.itemUrl && (
+                        <a
+                          href={item.itemUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Open on eBay"
+                          className="p-2.5 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] hover:border-[#090d16]"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                      )}
+                    </div>
+
+                    {biddingItemId === item.id && (
+                      <div className="flex gap-1.5 pt-1">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={bidAmount}
+                          onChange={(e) => setBidAmount(e.target.value)}
+                          placeholder={`Max bid (${item.currency})`}
+                          className="flex-1 px-2.5 py-2 rounded-lg border-2 border-[#cbd5e1] text-xs font-bold text-[#090d16]"
+                        />
+                        <button
+                          type="button"
+                          disabled={bidSubmitting}
+                          onClick={() => handlePlaceProxyBid(item)}
+                          className="px-3 py-2 rounded-lg bg-[#059669] text-[#ffffff] text-xs font-extrabold hover:bg-[#047857]"
+                        >
+                          {bidSubmitting ? '...' : 'Place'}
+                        </button>
                       </div>
                     )}
-                    <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-[#ffffff]/95 text-[#090d16] text-[10px] font-extrabold uppercase border border-[#cbd5e1]">
-                      {item.condition}
-                    </span>
-                    {item.authenticityGuarantee && (
-                      <span className="absolute top-2.5 right-2.5 px-2 py-1 rounded-md bg-[#ecfdf5] text-[#065f46] text-[10px] font-extrabold border border-[#059669]">
-                        eBay Auth
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="p-4 space-y-2">
-                    <h3 className="text-sm font-extrabold text-[#090d16] line-clamp-2">
-                      {item.title}
-                    </h3>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-lg font-black text-[#090d16]">
-                        {formatMoney(item.priceLocal, currency)}
-                      </span>
-                      <span className="text-[11px] font-bold text-[#475569]">
-                        {item.freePostage
-                          ? 'Free postage'
-                          : `+${formatMoney(item.postageLocal, currency)}`}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#475569]">
-                      Seller: <span className="font-bold text-[#090d16]">{item.sellerUsername}</span> ({item.sellerFeedbackPct}% • {item.sellerFeedbackScore})
-                    </p>
                   </div>
                 </div>
-
-                <div className="p-4 pt-0 space-y-2">
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={scanningItemId === item.id}
-                      onClick={() =>
-                        runForensicScan({
-                          id: item.id,
-                          title: item.title,
-                          priceGBP: item.priceLocal,
-                          listingUrl: item.itemUrl,
-                          images: item.imageUrl ? [item.imageUrl] : [],
-                          sellerUsername: item.sellerUsername,
-                          sellerFeedbackPct: item.sellerFeedbackPct,
-                          sellerFeedbackScore: item.sellerFeedbackScore,
-                          authenticityGuarantee: item.authenticityGuarantee,
-                          returnsAccepted: item.returnsAccepted,
-                          condition: item.condition,
-                        })
-                      }
-                      className="flex-1 py-2.5 px-3 rounded-xl bg-[#1d4ed8] text-[#ffffff] font-extrabold text-xs hover:bg-[#1e40af] flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      {scanningItemId === item.id ? 'Scanning...' : 'SpotCheck'}
-                    </button>
-
-                    {item.buyingFormat === 'Auction' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBiddingItemId(biddingItemId === item.id ? null : item.id)
-                        }
-                        className="px-3 py-2.5 rounded-xl border-2 border-[#090d16] text-[#090d16] font-extrabold text-xs hover:bg-[#f1f5f9] flex items-center gap-1"
-                      >
-                        <Gavel className="w-3.5 h-3.5" />
-                        Bid
-                      </button>
-                    )}
-
-                    {item.itemUrl && (
-                      <a
-                        href={item.itemUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label="Open on eBay"
-                        className="p-2.5 rounded-xl border-2 border-[#cbd5e1] text-[#090d16] hover:border-[#090d16]"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                      </a>
-                    )}
-                  </div>
-
-                  {biddingItemId === item.id && (
-                    <div className="flex gap-1.5 pt-1">
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={bidAmount}
-                        onChange={(e) => setBidAmount(e.target.value)}
-                        placeholder={`Max bid (${item.currency})`}
-                        className="flex-1 px-2.5 py-2 rounded-lg border-2 border-[#cbd5e1] text-xs font-bold text-[#090d16]"
-                      />
-                      <button
-                        type="button"
-                        disabled={bidSubmitting}
-                        onClick={() => handlePlaceProxyBid(item)}
-                        className="px-3 py-2 rounded-lg bg-[#059669] text-[#ffffff] text-xs font-extrabold hover:bg-[#047857]"
-                      >
-                        {bidSubmitting ? '...' : 'Place'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
