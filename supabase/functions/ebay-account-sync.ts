@@ -8,8 +8,6 @@ const corsHeaders = {
 
 const EBAY_SCOPES = [
   'https://api.ebay.com/oauth/api_scope',
-  'https://api.ebay.com/oauth/api_scope/buy.offer.auction',
-  'https://api.ebay.com/oauth/api_scope/buy.order.readonly',
   'https://api.ebay.com/oauth/api_scope/sell.inventory',
   'https://api.ebay.com/oauth/api_scope/sell.account',
   'https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly',
