@@ -28,4 +28,4 @@ Continue helping me build my **SpotTheRep** app.
 4. **Seller Studio Badge & QR Exporter:** Upgrade the **Seller Studio** tab to generate downloadable/printable QR verification cards for authentic items.
 
 ### Current Task
-[TYPE WHAT YOU WANT TO DO NEXT HERE]
+[TYPE WHAT YOU WANT TO DO NEXT HERE] 
