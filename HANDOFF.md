@@ -29,4 +29,3 @@ Continue helping me build my **SpotTheRep** app.
 
 ### Current Task
 [TYPE WHAT YOU WANT TO DO NEXT HERE]
-
