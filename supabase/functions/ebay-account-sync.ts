@@ -251,12 +251,35 @@ Deno.serve(async (req) => {
     // 5. SYNC ALL USER ACTIVITY: PURCHASES, BIDS, OFFERS & WATCHLIST
     if (action === 'sync_all') {
       const items: any[] = [];
+      let tradingDebugError: string | null = null;
 
-      // A. Trading API GetMyeBayBuying (Active Bids, Best Offers, Watchlist, Won/Purchases)
+      // Refresh username if still set to default 'eBay Member'
+      let currentUsername = conn.ebay_username;
+      if (!currentUsername || currentUsername === 'eBay Member') {
+        try {
+          const idRes = await fetch(`${hosts.api}/commerce/identity/v1/user/`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          if (idRes.ok) {
+            const idJson = await idRes.json();
+            if (idJson.username) {
+              currentUsername = idJson.username;
+              await supabaseAdmin
+                .from('ebay_connections')
+                .update({ ebay_username: currentUsername, updated_at: new Date().toISOString() })
+                .eq('user_id', user.id);
+            }
+          }
+        } catch {
+          // ignore identity fallback
+        }
+      }
+
+      // A. Trading API GetMyeBayBuying (OAuth IAF Token only - no RequesterCredentials block)
       try {
         const xmlBody = `<?xml version="1.0" encoding="utf-8"?>
 <GetMyeBayBuyingRequest xmlns="urn:ebay:apis:eBLBaseComponents">
-  <RequesterCredentials><eBayAuthToken>${accessToken}</eBayAuthToken></RequesterCredentials>
+  <DetailLevel>ReturnAll</DetailLevel>
   <BidList><Include>true</Include><Pagination><EntriesPerPage>25</EntriesPerPage></Pagination></BidList>
   <BestOfferList><Include>true</Include><Pagination><EntriesPerPage>25</EntriesPerPage></Pagination></BestOfferList>
   <WatchList><Include>true</Include><Pagination><EntriesPerPage>25</EntriesPerPage></Pagination></WatchList>
@@ -277,6 +300,14 @@ Deno.serve(async (req) => {
 
         if (tradingRes.ok) {
           const xml = await tradingRes.text();
+          const ack = xml.match(/<Ack>([^<]+)<\/Ack>/)?.[1];
+          if (ack === 'Failure') {
+            const longMsg = xml.match(/<LongMessage>([^<]+)<\/LongMessage>/)?.[1];
+            const shortMsg = xml.match(/<ShortMessage>([^<]+)<\/ShortMessage>/)?.[1];
+            tradingDebugError = longMsg || shortMsg || 'eBay Trading API returned Failure';
+            console.error('GetMyeBayBuying Failure:', tradingDebugError);
+          }
+
           const extractBucket = (sectionTag: string, bucketLabel: string) => {
             const sectionMatch = xml.match(new RegExp(`<${sectionTag}>([\s\S]*?)</${sectionTag}>`));
             if (!sectionMatch) return;
@@ -324,12 +355,16 @@ Deno.serve(async (req) => {
           extractBucket('BestOfferList', 'Offer');
           extractBucket('WatchList', 'Watchlist');
           extractBucket('WonList', 'Purchase');
+        } else {
+          tradingDebugError = `Trading API HTTP ${tradingRes.status}`;
+          console.error(tradingDebugError);
         }
-      } catch {
-        // Continue to Order API check
+      } catch (err: any) {
+        tradingDebugError = err?.message || 'Trading API request error';
+        console.error('GetMyeBayBuying exception:', tradingDebugError);
       }
 
-      // B. Also check Buy Order API for recent guest/member orders
+      // B. Also check Buy Order API for recent guest/member orders (if scope granted)
       try {
         const orderRes = await fetch(`${hosts.api}/buy/order/v2/purchase_order?limit=20`, {
           headers: {
@@ -372,9 +407,10 @@ Deno.serve(async (req) => {
 
       return new Response(
         JSON.stringify({
-          ebayUsername: conn.ebay_username,
+          ebayUsername: currentUsername,
           marketplace,
           items,
+          ...(tradingDebugError ? { warning: tradingDebugError } : {}),
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
